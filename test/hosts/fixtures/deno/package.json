@@ -1,0 +1,8 @@
+{
+  "name": "xenon-host-fixture-deno",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "xenon-cms": "file:../../../../packages/xenon"
+  }
+}

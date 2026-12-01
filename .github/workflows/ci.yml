@@ -59,12 +59,14 @@ jobs:
         run: bunx changeset status --since="origin/$BASE_REF" || echo "::notice::No changeset in this PR. Add one with 'bun run changeset' if it changes a published package."
 
   host-conformance:
-    name: Host adapter conformance (Astro, TanStack Start)
+    name: Host adapter conformance (Next, Astro, TanStack, SvelteKit, Nuxt, Deno)
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 30
     needs: check
     env:
       ASTRO_TELEMETRY_DISABLED: "1"
+      NEXT_TELEMETRY_DISABLED: "1"
+      NUXT_TELEMETRY_DISABLED: "1"
     steps:
       - uses: actions/checkout@v7
       - uses: oven-sh/setup-bun@v2
@@ -73,6 +75,9 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 24
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: 2.x
       - run: bun install --frozen-lockfile
       - run: bun run build
       - run: bun run test:hosts

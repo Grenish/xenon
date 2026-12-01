@@ -1,38 +1,75 @@
 /**
  * Real-framework host conformance suite (#23).
  *
- * Builds and boots the Astro (`xenon-cms/astro`) and TanStack Start (`xenon-cms/tanstack-start`)
- * fixtures on ephemeral local ports, then drives each live server through `runHostConformance()`.
+ * Builds and boots the Astro, TanStack Start, Next.js, SvelteKit, Nuxt, and Deno fixtures on
+ * ephemeral local ports, then drives each live server through `runHostConformance()`.
  *
  * Intentionally named `*.e2e.ts` so `bun test` stays fast; run via `bun run test:hosts` (and in CI).
  */
 import { afterAll, beforeAll, describe } from "bun:test";
 import { spawn, type ChildProcess } from "node:child_process";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, renameSync, rmSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { type HostUnderTest, runHostConformance } from "./conformance";
 
 const FIXTURES_DIR = resolve(import.meta.dir, "../../../../test/hosts/fixtures");
-const PACKAGE_DIST = resolve(import.meta.dir, "../../dist/admin-assets.js");
+const PACKAGE_DIR = resolve(import.meta.dir, "../..");
+const PACKAGE_DIST = resolve(PACKAGE_DIR, "dist/admin-assets.js");
 
 interface FixtureSpec {
   name: string;
   dir: string;
-  startCmd: [string, ...string[]];
+  adminShell?: "spa" | "next";
+  buildCmd?: [string, ...string[]];
+  startCmd: (port: number) => [string, ...string[]];
+  readyPath?: string;
+  requiresBin?: string;
+  extraEnv?: (origin: string, port: number) => Record<string, string>;
 }
 
 const FIXTURES: readonly FixtureSpec[] = [
   {
     name: "Astro (@astrojs/node)",
     dir: join(FIXTURES_DIR, "astro"),
-    startCmd: ["node", "./dist/server/entry.mjs"],
+    buildCmd: ["bun", "run", "build"],
+    startCmd: () => ["node", "./dist/server/entry.mjs"],
   },
   {
     name: "TanStack Start (Vite SSR)",
     dir: join(FIXTURES_DIR, "tanstack-start"),
-    startCmd: ["bun", "./serve.ts"],
+    buildCmd: ["bun", "run", "build"],
+    startCmd: () => ["bun", "./serve.ts"],
+  },
+  {
+    name: "Next.js 16 (AdminPage)",
+    dir: join(FIXTURES_DIR, "next"),
+    adminShell: "next",
+    buildCmd: ["bun", "run", "build"],
+    startCmd: (port) => ["node", "./node_modules/next/dist/bin/next", "start", "-H", "127.0.0.1", "-p", String(port)],
+    readyPath: "/admin/setup",
+  },
+  {
+    name: "SvelteKit 3 (@sveltejs/adapter-node)",
+    dir: join(FIXTURES_DIR, "sveltekit"),
+    buildCmd: ["bun", "run", "build"],
+    startCmd: () => ["node", "./build/index.js"],
+    extraEnv: (origin) => ({ ORIGIN: origin }),
+  },
+  {
+    name: "Nuxt 4 (Nitro)",
+    dir: join(FIXTURES_DIR, "nuxt"),
+    buildCmd: ["bun", "run", "build"],
+    startCmd: () => ["node", "./.output/server/index.mjs"],
+    extraEnv: (_origin, port) => ({ NITRO_HOST: "127.0.0.1", NITRO_PORT: String(port) }),
+  },
+  {
+    name: "Deno (Deno.serve)",
+    dir: join(FIXTURES_DIR, "deno"),
+    requiresBin: "deno",
+    buildCmd: ["deno", "check", "main.ts"],
+    startCmd: () => ["deno", "run", "--allow-net", "--allow-env", "--allow-read", "--allow-write", "main.ts"],
   },
 ];
 
@@ -68,21 +105,27 @@ function runCommand(cmd: string, args: string[], cwd: string, env: NodeJS.Proces
   });
 }
 
-async function waitForReady(origin: string, child: ChildProcess, logs: () => string, timeoutMs = 30_000): Promise<void> {
+async function waitForReady(
+  origin: string,
+  readyPath: string,
+  child: ChildProcess,
+  logs: () => string,
+  timeoutMs = 30_000,
+): Promise<void> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     if (child.exitCode !== null) {
       throw new Error(`Host fixture exited prematurely (code ${child.exitCode}):\n${logs()}`);
     }
     try {
-      const res = await fetch(`${origin}/admin`, { redirect: "manual" });
+      const res = await fetch(`${origin}${readyPath}`, { redirect: "manual" });
       if (res.status >= 200 && res.status < 500) return;
     } catch {
       // Server not listening yet.
     }
     await new Promise((r) => setTimeout(r, 150));
   }
-  throw new Error(`Timed out waiting for host fixture at ${origin}:\n${logs()}`);
+  throw new Error(`Timed out waiting for host fixture at ${origin}${readyPath}:\n${logs()}`);
 }
 
 async function stopProcess(child: ChildProcess | null): Promise<void> {
@@ -100,6 +143,27 @@ async function stopProcess(child: ChildProcess | null): Promise<void> {
   });
 }
 
+/**
+ * `bun install` resolves `file:../../../../packages/xenon` as per-file symlinks pointing outside
+ * the fixture directory. That breaks bundlers that treat out-of-root symlinks differently from
+ * npm packages (Next.js Turbopack rejects symlinked `package.json`; Nitro inlines out-of-`node_modules`
+ * realpaths). Replacing the linked package with real copies of `package.json` + `dist/` matches an
+ * actual npm install and ensures fixtures only consume the published build output.
+ */
+function materializeInstalledXenon(fixtureDir: string): void {
+  const dest = join(fixtureDir, "node_modules", "xenon-cms");
+  const nestedNodeModules = join(dest, "node_modules");
+  const savedNodeModules = join(fixtureDir, "node_modules", ".xenon-cms-nested-nm");
+  rmSync(savedNodeModules, { recursive: true, force: true });
+  const hasNested = existsSync(nestedNodeModules);
+  if (hasNested) renameSync(nestedNodeModules, savedNodeModules);
+  rmSync(dest, { recursive: true, force: true });
+  mkdirSync(dest, { recursive: true });
+  copyFileSync(join(PACKAGE_DIR, "package.json"), join(dest, "package.json"));
+  cpSync(join(PACKAGE_DIR, "dist"), join(dest, "dist"), { recursive: true });
+  if (hasNested) renameSync(savedNodeModules, nestedNodeModules);
+}
+
 if (!existsSync(PACKAGE_DIST)) {
   throw new Error(
     `Built xenon-cms artifacts not found at ${PACKAGE_DIST}. Run \`bun run build\` before \`bun run test:hosts\`.`,
@@ -107,6 +171,11 @@ if (!existsSync(PACKAGE_DIST)) {
 }
 
 for (const fixture of FIXTURES) {
+  if (fixture.requiresBin && Bun.which(fixture.requiresBin) === null) {
+    console.warn(`[test:hosts] Skipping ${fixture.name}: "${fixture.requiresBin}" not found on PATH.`);
+    continue;
+  }
+
   let proc: ChildProcess | null = null;
   let uploadDir = "";
 
@@ -115,6 +184,7 @@ for (const fixture of FIXTURES) {
     origin: "http://127.0.0.1:0",
     fetch: (request) => globalThis.fetch(request),
     postPagePath: (slug) => `/posts/${slug}`,
+    ...(fixture.adminShell ? { adminShell: fixture.adminShell } : {}),
   };
 
   describe(`fixture lifecycle: ${fixture.name}`, () => {
@@ -130,21 +200,28 @@ for (const fixture of FIXTURES) {
         XENON_ORIGIN: host.origin,
         XENON_UPLOAD_DIR: uploadDir,
         ASTRO_TELEMETRY_DISABLED: "1",
+        NEXT_TELEMETRY_DISABLED: "1",
+        NUXT_TELEMETRY_DISABLED: "1",
+        ...fixture.extraEnv?.(host.origin, port),
       };
 
       // Refresh local xenon-cms dependency and build the fixture app cleanly.
       rmSync(join(fixture.dir, "node_modules", "xenon-cms"), { recursive: true, force: true });
       await runCommand("bun", ["install", "--ignore-scripts"], fixture.dir, env);
-      await runCommand("bun", ["run", "build"], fixture.dir, env);
+      materializeInstalledXenon(fixture.dir);
+      if (fixture.buildCmd) {
+        const [buildBin, ...buildArgs] = fixture.buildCmd;
+        await runCommand(buildBin, buildArgs, fixture.dir, env);
+      }
 
-      const [bin, ...args] = fixture.startCmd;
+      const [bin, ...args] = fixture.startCmd(port);
       let output = "";
       proc = spawn(bin, args, { cwd: fixture.dir, env, stdio: ["ignore", "pipe", "pipe"] });
       proc.stdout?.on("data", (chunk) => { output += String(chunk); });
       proc.stderr?.on("data", (chunk) => { output += String(chunk); });
 
-      await waitForReady(host.origin, proc, () => output);
-    }, 120_000);
+      await waitForReady(host.origin, fixture.readyPath ?? "/admin", proc, () => output);
+    }, 180_000);
 
     afterAll(async () => {
       await stopProcess(proc);
