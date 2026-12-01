@@ -1,6 +1,15 @@
 import { isXenonError, XenonError } from "../core/errors";
 import { getGlobal } from "../core/global";
 import { isKnownRole } from "../core/roles";
+import {
+  adminAuthOptions,
+  completePasswordReset,
+  inviteUser,
+  pendingInvites,
+  resendInvite,
+  resetTwoFactor,
+  startProviderSignIn,
+} from "./auth-flows";
 import type { AnyCollection, ApiKeyScopes, AuditAction, WebhookDeliveryStatus, WebhookEvent, XenonConfig, XenonRole, XenonUser } from "../core/types";
 import { type DocumentRecord, SlugConflictError, type Where } from "../adapters/types";
 import { resolveSecret, toRole } from "../auth";
@@ -24,6 +33,17 @@ import {
 export type AdminActionInput =
   | { type: "auth.login"; email: string; password: string }
   | { type: "auth.logout" }
+  | { type: "auth.verifyTwoFactor"; code: string; method?: "totp" | "backup"; trustDevice?: boolean }
+  | { type: "auth.forgotPassword"; email: string }
+  | { type: "auth.resetPassword"; token: string; password: string }
+  | { type: "auth.provider"; provider: string }
+  | { type: "account.twoFactor.enable"; password: string }
+  | { type: "account.twoFactor.confirm"; code: string }
+  | { type: "account.twoFactor.disable"; password: string }
+  | { type: "account.twoFactor.backupCodes"; password: string }
+  | { type: "users.invite"; name: string; email: string; role: XenonRole }
+  | { type: "users.resendInvite"; userId: string }
+  | { type: "users.resetTwoFactor"; userId: string }
   | { type: "auth.setup"; name: string; email: string; password: string }
   | { type: "doc.get"; collection: string; id: string }
   | { type: "doc.save"; collection: string; id?: string; data: Record<string, unknown>; draft: boolean; expectedUpdatedAt?: string; slug?: string | null; autosave?: boolean }
@@ -271,6 +291,11 @@ function requireString(value: unknown, field: string, min = 1): string {
   return value.trim();
 }
 
+/** Two-factor endpoints exist unless `auth.twoFactor: false`. */
+function requireTwoFactor(api: AnyApi): void {
+  if (!api.enableTwoFactor) throw new XenonError("BAD_REQUEST", "Two-factor authentication is turned off for this site.");
+}
+
 function requireRole(config: XenonConfig, value: unknown): XenonRole {
   if (!isKnownRole(config, value)) throw new XenonError("BAD_REQUEST", "Unknown role.");
   return value;
@@ -296,6 +321,7 @@ interface RawAdminUser {
   email: string;
   name?: string | null;
   role?: string | null;
+  twoFactorEnabled?: boolean | null;
   createdAt: Date | string;
 }
 
@@ -325,6 +351,7 @@ export async function listAllUsers(
         email: u.email,
         name: u.name ?? null,
         role: toRole(u.role, config),
+        twoFactorEnabled: u.twoFactorEnabled === true,
         createdAt: new Date(u.createdAt).toISOString(),
       });
     }
@@ -404,11 +431,38 @@ export async function dispatchAdminActionWithHeaders(
 
     // ---- unauthenticated actions -------------------------------------------------------------
     if (input.type === "auth.login") {
-      await callAuth(api.signInEmail!, {
+      const res = await callAuth(api.signInEmail!, {
         body: { email: requireString(input.email, "email"), password: requireString(input.password, "password") },
         headers,
       });
+      // Users with two-factor authentication get a second step (BetterAuth sets a short-lived 2FA cookie).
+      return { result: ok({ twoFactor: (res as { twoFactorRedirect?: boolean } | null)?.twoFactorRedirect === true }), headers: responseHeaders };
+    }
+    if (input.type === "auth.verifyTwoFactor") {
+      requireTwoFactor(api);
+      const code = requireString(input.code, "code").replace(/\s+/g, "");
+      if (input.method === "backup") {
+        await callAuth(api.verifyBackupCode!, { body: { code, trustDevice: input.trustDevice === true }, headers });
+      } else {
+        await callAuth(api.verifyTOTP!, { body: { code, trustDevice: input.trustDevice === true }, headers });
+      }
       return { result: ok(null), headers: responseHeaders };
+    }
+    if (input.type === "auth.forgotPassword") {
+      if (!adminAuthOptions(config).passwordReset) throw new XenonError("BAD_REQUEST", "Password reset isn't available: no mailer is configured.");
+      await api.requestPasswordReset!({ body: { email: requireString(input.email, "email"), redirectTo: `${config.admin.path}/reset-password` }, headers });
+      // Same answer whether or not the address exists.
+      return { result: ok(null), headers: responseHeaders };
+    }
+    if (input.type === "auth.resetPassword") {
+      const password = requireString(input.password, "password", 8);
+      const email = await completePasswordReset(auth, requireString(input.token, "token"), password);
+      const res = await callAuth(api.signInEmail!, { body: { email, password }, headers });
+      return { result: ok({ twoFactor: (res as { twoFactorRedirect?: boolean } | null)?.twoFactorRedirect === true }), headers: responseHeaders };
+    }
+    if (input.type === "auth.provider") {
+      const url = await startProviderSignIn({ config, auth, headers, provider: requireString(input.provider, "provider"), call: callAuth });
+      return { result: ok({ url }), headers: responseHeaders };
     }
     if (input.type === "auth.setup") {
       if ((await countUsers(xenon)) > 0) throw new XenonError("FORBIDDEN", "Setup has already been completed.");
@@ -646,14 +700,11 @@ export async function dispatchAdminActionWithHeaders(
 
       case "users.list": {
         requireAdminSession("users");
-        const users = await listAllUsers(
-          api.listUsers! as Parameters<typeof listAllUsers>[0],
-          headers,
-          undefined,
-          undefined,
-          config,
-        );
-        return { result: ok(users), headers: responseHeaders };
+        const [users, invited] = await Promise.all([
+          listAllUsers(api.listUsers! as Parameters<typeof listAllUsers>[0], headers, undefined, undefined, config),
+          pendingInvites(auth),
+        ]);
+        return { result: ok(users.map((u) => ({ ...u, invited: invited.has(u.id) }))), headers: responseHeaders };
       }
 
       case "users.create": {
@@ -718,6 +769,60 @@ export async function dispatchAdminActionWithHeaders(
       case "apiKeys.delete": {
         requireAdminSession("API keys");
         await xenon.deleteApiKey(requireString(input.id, "id"));
+        return { result: ok(null), headers: responseHeaders };
+      }
+
+      case "account.twoFactor.enable": {
+        requireTwoFactor(api);
+        const res = await callAuth(api.enableTwoFactor!, { body: { password: requireString(input.password, "password") }, headers });
+        const { totpURI, backupCodes } = res as { totpURI: string; backupCodes: string[] };
+        return { result: ok({ totpURI, backupCodes }), headers: responseHeaders };
+      }
+
+      case "account.twoFactor.confirm": {
+        requireTwoFactor(api);
+        await callAuth(api.verifyTOTP!, { body: { code: requireString(input.code, "code").replace(/\s+/g, "") }, headers });
+        return { result: ok(null), headers: responseHeaders };
+      }
+
+      case "account.twoFactor.disable": {
+        requireTwoFactor(api);
+        await callAuth(api.disableTwoFactor!, { body: { password: requireString(input.password, "password") }, headers });
+        return { result: ok(null), headers: responseHeaders };
+      }
+
+      case "account.twoFactor.backupCodes": {
+        requireTwoFactor(api);
+        const res = await callAuth(api.generateBackupCodes!, { body: { password: requireString(input.password, "password") }, headers });
+        return { result: ok({ backupCodes: (res as { backupCodes: string[] }).backupCodes }), headers: responseHeaders };
+      }
+
+      case "users.invite": {
+        requireAdminSession("users");
+        await inviteUser({
+          config,
+          auth,
+          headers,
+          inviter: user,
+          origin: requestOriginFromHeaders(headers),
+          input: { name: requireString(input.name, "name"), email: requireString(input.email, "email"), role: requireRole(config, input.role) },
+        });
+        return { result: ok(null), headers: responseHeaders };
+      }
+
+      case "users.resendInvite": {
+        requireAdminSession("users");
+        const target = (await listAllUsers(api.listUsers! as Parameters<typeof listAllUsers>[0], headers, undefined, undefined, config))
+          .find((u) => u.id === input.userId);
+        if (!target) throw new XenonError("NOT_FOUND", "This person is no longer on the team.");
+        await resendInvite({ config, auth, inviter: user, origin: requestOriginFromHeaders(headers), userId: target.id, role: target.role });
+        return { result: ok(null), headers: responseHeaders };
+      }
+
+      case "users.resetTwoFactor": {
+        requireAdminSession("users");
+        if (input.userId === user.id) throw new XenonError("BAD_REQUEST", "Turn off your own two-factor authentication in Profile & security.");
+        await resetTwoFactor(auth, requireString(input.userId, "userId"));
         return { result: ok(null), headers: responseHeaders };
       }
 

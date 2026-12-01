@@ -25,7 +25,17 @@ interface RuntimeValue {
   roles: RoleOption[];
   /** `true` when API keys can be managed (Settings → API keys). */
   apiKeys: boolean;
+  /** Auth features (#22): email (invites, resets), two-factor and its reminder cadence. */
+  auth: AdminAuthFeatures;
 }
+
+export interface AdminAuthFeatures {
+  email: boolean;
+  twoFactor: boolean;
+  remindEveryDays: number | false;
+}
+
+const DEFAULT_AUTH: AdminAuthFeatures = { email: false, twoFactor: false, remindEveryDays: false };
 
 const DEFAULT_ROLES: RoleOption[] = [
   { id: "admin", label: "Admin", description: "Full access, including the team, API keys and settings." },
@@ -124,6 +134,7 @@ export function AdminRuntimeProvider(props: {
   presignedUploads?: boolean;
   roles?: RoleOption[];
   apiKeys?: boolean;
+  auth?: AdminAuthFeatures;
   children: ReactNode;
 }) {
   const router = useAdminRouter();
@@ -131,6 +142,7 @@ export function AdminRuntimeProvider(props: {
   const presignedUploads = props.presignedUploads === true;
   const roles = props.roles ?? DEFAULT_ROLES;
   const apiKeys = props.apiKeys === true;
+  const auth = props.auth ?? DEFAULT_AUTH;
   const action = useMemo<AdminAction>(
     () => props.action ?? createHttpAdminAction(props.apiPath),
     [props.action, props.apiPath],
@@ -153,8 +165,8 @@ export function AdminRuntimeProvider(props: {
   const setTheme = useCallback((next: AdminTheme) => themeStore.set(next), []);
 
   const value = useMemo<RuntimeValue>(
-    () => ({ basePath: props.basePath, apiPath: props.apiPath, action, run, theme, setTheme, presignedUploads, roles, apiKeys }),
-    [props.basePath, props.apiPath, action, run, theme, setTheme, presignedUploads, roles, apiKeys],
+    () => ({ basePath: props.basePath, apiPath: props.apiPath, action, run, theme, setTheme, presignedUploads, roles, apiKeys, auth }),
+    [props.basePath, props.apiPath, action, run, theme, setTheme, presignedUploads, roles, apiKeys, auth],
   );
   return <RuntimeContext.Provider value={value}>{props.children}</RuntimeContext.Provider>;
 }

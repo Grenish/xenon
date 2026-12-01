@@ -74,6 +74,7 @@ async function AdminPageContent({ config, action, params, searchParams }: AdminP
         presignedUploads={payload.shell.presignedUploads}
         roles={payload.shell.roles}
         apiKeys={payload.shell.apiKeys}
+        auth={payload.shell.auth}
       >
         {children}
       </AdminRoot>

@@ -71,11 +71,16 @@ declare module "xenon-cms" {
 }
 ```
 
+Admins can also invite people by email, let them sign in with GitHub, Google or OpenID Connect, and everyone can turn on two-factor authentication: see [Sign-in and security](/docs/admin/sign-in).
+
 ## Public sign-up restrictions
 
-Public self-registration is permanently disabled. Only admins can add users, from the **Team** tab in **Settings**.
+Public self-registration is disabled. Admins add people from the **Team** tab in **Settings**:
 
-When inviting team members, an admin provisions their email address and initial password. The invited user can subsequently log in at `/admin/login` and update their password in the `/admin/account` settings.
+- With a mailer, they **invite** by email, and the new member chooses their own password from the link.
+- Without one, the admin sets a temporary password, which the member can change under **Settings → Profile & security**.
+
+The only other way in is a sign-in provider whose email domain you allow with `auth.autoProvision` (see [Sign-in and security](/docs/admin/sign-in#who-can-sign-in)).
 
 ## API keys
 

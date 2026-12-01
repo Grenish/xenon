@@ -1,0 +1,175 @@
+---
+title: MCP server
+description: Expose your XenonCMS collections and globals over Streamable HTTP MCP for access-controlled, drafts-first AI authoring.
+---
+
+## Overview
+
+`xenon-cms/mcp` mounts a stateless **Streamable HTTP** [Model Context Protocol (MCP)](https://modelcontextprotocol.io) server directly on your Xenon API at `{api}/mcp`.
+
+- **Auto-generated typed tools and schema resources** from your `xenon.config.ts` collections and globals.
+- **Drafts only by default** — AI agents create and edit drafts (`draft: true`), leaving live content untouched until a human reviews and publishes it in the Admin UI.
+- **Full access control** — every request authenticates with an API key (`Authorization: Bearer xe_...`) and enforces collection, global, row-level, field-level, and API-key scope rules.
+- **Works on every host** — runs through `createHandler` on Next.js, Astro, TanStack Start, SvelteKit, Nuxt, Hono, Express, Bun, Deno, and Cloudflare Workers.
+
+## Installation
+
+`@modelcontextprotocol/server` is an optional peer dependency so apps that do not enable MCP pay zero bundle cost:
+
+```bash
+bun add @modelcontextprotocol/server
+```
+
+## Enable in `xenon.config.ts`
+
+Pass `mcpServer()` to `defineConfig()`:
+
+```ts title="src/xenon.config.ts"
+import { defineConfig } from "xenon-cms";
+import { mcpServer } from "xenon-cms/mcp";
+import { postgresAdapter } from "xenon-cms/postgres";
+
+export default defineConfig({
+  collections: [/* ... */],
+  globals: [/* ... */],
+  db: postgresAdapter({ connectionString: process.env.DATABASE_URL! }),
+  mcp: mcpServer(),
+});
+```
+
+No extra route files are needed — any host that already mounts Xenon's API handler (`createApiHandler`, `createHandler`, `createXenonAstro`, `createXenonTanStack`, `createXenonWorker`) automatically serves `{api}/mcp` (typically `/api/xenon/mcp`).
+
+### Options
+
+```ts title="src/xenon.config.ts"
+mcp: mcpServer({
+  // Route segment under `config.api.path`. Default: "mcp" -> {api}/mcp
+  path: "mcp",
+  // Server identity shown to MCP clients. Default: "xenon-cms"
+  name: "my-site-cms",
+  // Opt in to publishing and unpublishing tools (*_publish, *_unpublish). Default: false
+  allowPublish: false,
+  // Opt in to delete tools (*_delete). Default: false
+  allowDelete: false,
+  // Optional allowlists to narrow exposure further than the API key's scopes
+  collections: ["posts", "pages"],
+  globals: ["site-settings"],
+  // Extra guidance appended to the built-in drafts-first instructions
+  instructions: "Always follow our editorial style guide when drafting posts.",
+}),
+```
+
+## Authentication
+
+The MCP endpoint accepts **API keys only** via `Authorization: Bearer <key>` (both database-backed `xe_...` keys created in **Settings -> API keys** and static keys from `auth.apiKeys`).
+
+- Browser cookie sessions are **refused** (`401 Unauthorized` with `WWW-Authenticate: Bearer`).
+- Every response carries `Cache-Control: private, no-store` and `Vary: Authorization`.
+- All writes are recorded in the [audit log](/docs/guides/audit-log) with `source: "api"` and the API key actor.
+
+<Callout>
+
+Create a dedicated scoped API key in **Settings -> API keys** (for example, an `editor` or custom role key scoped only to `posts: ["read", "create", "update"]`) instead of handing an unscoped admin key to an AI client.
+
+</Callout>
+
+## Access control & drafts-by-default
+
+For each request, `xenon-cms/mcp` builds the MCP surface strictly for that API key:
+
+1. **Tool and resource discovery** — collections, globals, and operations the key cannot access (via its role's `access` functions or `scopes`) are omitted from `tools/list` and `resources/list`.
+2. **Field-level access** — fields denied by `access.read` are removed from `xenon://schema/*` resources, stripped from tool responses, and blocked in `where`/`sort` queries. Fields denied by `access.create` or `access.update` are omitted from create/update tool input schemas (and marked `readOnly: true` in the schema resource).
+3. **Row-level access** — every tool call runs through the Local API with `{ user, overrideAccess: false }`, so `Where`-returning access rules filter reads and guard updates/deletes automatically.
+4. **Draft isolation** — `<slug>_create`, `<slug>_update`, and `<slug>_update_global` always pass `draft: true`. Partial drafts can be saved without filling every publish-required field. Publishing (`*_publish` / `*_unpublish`) and deleting (`*_delete`) tools are only registered when explicitly enabled via `allowPublish: true` or `allowDelete: true`.
+
+## Generated tools and resources
+
+Hyphens in collection and global slugs are converted to underscores (`blog-posts` -> `blog_posts`, `site-settings` -> `site_settings`) for universal compatibility across MCP clients.
+
+### Collection tools
+
+| Tool | Required access | Notes |
+| --- | --- | --- |
+| `<slug>_find` | `read` | Filter (`where`), full-text `search`, `sort`, `limit`, `page`, `draft`, `select`, `populate`. |
+| `<slug>_get` | `read` | Fetch one document by `id` or `slug` with optional `draft`, `select`, `populate`. |
+| `<slug>_create` | `create` | Creates a new draft (`draft: true`). Skipped on upload collections. |
+| `<slug>_update` | `update` | Saves a partial draft patch (`draft: true`). Supports `expectedUpdatedAt` concurrency check. |
+| `<slug>_publish` | `update` + `allowPublish: true` | Publishes the current draft with full publish validation (draft-enabled collections only). |
+| `<slug>_unpublish` | `update` + `allowPublish: true` | Reverts a published document to draft (draft-enabled collections only). |
+| `<slug>_delete` | `delete` + `allowDelete: true` | Moves to trash when `trash: true`, otherwise deletes permanently (`destructiveHint: true`). |
+
+### Global tools
+
+| Tool | Required access | Notes |
+| --- | --- | --- |
+| `<slug>_get_global` | `read` | Reads the global singleton (`draft`, `select`, `populate`). |
+| `<slug>_update_global` | `update` | Saves a partial draft update (`draft: true`). Supports `expectedUpdatedAt`. |
+| `<slug>_publish_global` | `update` + `allowPublish: true` | Publishes the global's current draft (draft-enabled globals only). |
+| `<slug>_unpublish_global` | `update` + `allowPublish: true` | Reverts a published global to draft (draft-enabled globals only). |
+
+### Schema resources
+
+Each readable collection and global is also exposed as a JSON Schema 2020-12 resource (`application/schema+json`), filtered to the caller's readable fields:
+
+- Collections: `xenon://schema/<collection-slug>`
+- Globals: `xenon://schema/globals/<global-slug>`
+
+## Connect an AI client
+
+Create an API key in **Settings -> API keys** (`xe_...`), then point your client at `{your-origin}/api/xenon/mcp`.
+
+### Claude Code
+
+Register the HTTP server with the CLI:
+
+```bash
+claude mcp add --transport http xenon https://your-site.com/api/xenon/mcp \
+  --header "Authorization: Bearer xe_your_api_key"
+```
+
+Or check a project-scoped `.mcp.json` into your repo using an environment variable:
+
+```json title=".mcp.json"
+{
+  "mcpServers": {
+    "xenon": {
+      "type": "http",
+      "url": "https://your-site.com/api/xenon/mcp",
+      "headers": {
+        "Authorization": "Bearer ${XENON_API_KEY}"
+      }
+    }
+  }
+}
+```
+
+### Cursor
+
+Add the server to `.cursor/mcp.json` (or `~/.cursor/mcp.json`):
+
+```json title=".cursor/mcp.json"
+{
+  "mcpServers": {
+    "xenon": {
+      "url": "https://your-site.com/api/xenon/mcp",
+      "headers": {
+        "Authorization": "Bearer xe_your_api_key"
+      }
+    }
+  }
+}
+```
+
+### Codex
+
+Add the server to `~/.codex/config.toml` (or `.codex/config.toml`) and export `XENON_API_KEY` in your shell:
+
+```toml title=".codex/config.toml"
+[mcp_servers.xenon]
+url = "https://your-site.com/api/xenon/mcp"
+bearer_token_env_var = "XENON_API_KEY"
+```
+
+## Cloudflare Workers
+
+`@modelcontextprotocol/server` automatically selects its `@cfworker/json-schema` validator on the `workerd` export condition (no `eval` or `new Function`), so `mcpServer()` works out of the box with `createXenonWorker` from `xenon-cms/cloudflare`.

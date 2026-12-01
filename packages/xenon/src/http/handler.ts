@@ -458,6 +458,52 @@ async function handlePreviewHttp(
   throw new XenonError("NOT_FOUND", "Route not found.");
 }
 
+function mcpUnauthorized(message: string, invalidToken = false): Response {
+  const challenge = invalidToken
+    ? 'Bearer realm="xenon-mcp", error="invalid_token"'
+    : 'Bearer realm="xenon-mcp"';
+  return Response.json(
+    { errors: [{ message }] },
+    {
+      status: 401,
+      headers: {
+        "www-authenticate": challenge,
+        "cache-control": PRIVATE_NO_STORE,
+        vary: "Authorization",
+      },
+    },
+  );
+}
+
+async function handleMcpHttp(
+  request: Request,
+  config: XenonConfig,
+  xenon: XenonInstance,
+): Promise<Response> {
+  const mcp = config.mcp!;
+  const authorization = request.headers.get("authorization");
+  const bearer = authorization?.match(/^Bearer\s+(.+)$/i)?.[1]?.trim();
+  if (!bearer) {
+    return mcpUnauthorized(
+      "MCP authentication requires an API key via Authorization: Bearer <key>. Cookie sessions are not accepted.",
+    );
+  }
+  // Pass only Authorization so cookie sessions can never authenticate MCP requests.
+  const user = await xenon.getUser(new Headers({ authorization: `Bearer ${bearer}` }));
+  if (!user || !user.apiKey) {
+    return mcpUnauthorized("Invalid, expired, or revoked API key.", true);
+  }
+  const response = await mcp.handle(request, { xenon, user });
+  const headers = new Headers(response.headers);
+  headers.set("cache-control", PRIVATE_NO_STORE);
+  headers.set("vary", "Authorization");
+  return new Response(response.body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers,
+  });
+}
+
 /** Internal segment-level dispatcher shared by `createHandler` and `xenon-cms/next`'s `createApiHandler`. */
 export async function handleApiSegments(
   request: Request,
@@ -470,6 +516,11 @@ export async function handleApiSegments(
   try {
     const [slug, id, action] = segments;
     if (slug === "auth") return await xenon.handleAuthRequest(request);
+    if (config.mcp && slug === config.mcp.path) {
+      noStoreOnError = true;
+      if (segments.length !== 1) throw new XenonError("NOT_FOUND", "Route not found.");
+      return await handleMcpHttp(request, config, xenon);
+    }
     if (slug === "_presence" && segments.length === 1) {
       if (request.method !== "POST" || config.presence === false) throw new XenonError("NOT_FOUND", "Route not found.");
       return await handlePresence(request, config);

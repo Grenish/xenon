@@ -61,7 +61,7 @@ export function AdminRouteView({ data }: { data: AdminViewData }): ReactNode {
         />
       );
     case "auth":
-      return <AuthScreen mode={data.mode} />;
+      return <AuthScreen mode={data.mode} options={data.options} token={data.token} account={data.account} error={data.error} />;
     case "access-denied":
       return (
         <Notice

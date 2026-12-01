@@ -140,6 +140,10 @@ export interface AdminUserInfo {
   email: string;
   name: string | null;
   role: XenonRole;
+  /** Two-factor authentication is on (#22). */
+  twoFactorEnabled?: boolean;
+  /** Invited by email and hasn't chosen a password yet (#22). */
+  invited?: boolean;
 }
 
 export type AdminTheme = "light" | "dark" | "system";

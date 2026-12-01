@@ -1,8 +1,11 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { type BetterAuthOptions, type BetterAuthPlugin, betterAuth } from "better-auth";
 import { admin } from "better-auth/plugins/admin";
+import { genericOAuth } from "better-auth/plugins/generic-oauth";
+import { twoFactor } from "better-auth/plugins/two-factor";
 import type { ApiKeyRecord, DatabaseAdapter } from "../adapters/types";
 import { isKnownRole } from "../core/roles";
+import { passwordResetEmail, resolveMailer } from "./mailer";
 import type { XenonConfig, XenonRole, XenonUser } from "../core/types";
 import type { XenonAuth } from "../server/types";
 
@@ -25,22 +28,125 @@ export function resolveSecret(config: XenonConfig): string {
   return DEV_SECRET;
 }
 
+/** Identifier of the BetterAuth verification row that marks a pending team invite (#22). */
+export const inviteMarker = (userId: string) => `xenon-invite:${userId}`;
+
+/** Ids of the configured sign-in providers (`github`, `google`, then OIDC ids), with button labels. */
+export function authProviders(config: Pick<XenonConfig, "auth">): { id: string; name: string; kind: "social" | "oidc" }[] {
+  const p = config.auth?.providers;
+  if (!p) return [];
+  return [
+    ...(p.github ? [{ id: "github", name: "GitHub", kind: "social" as const }] : []),
+    ...(p.google ? [{ id: "google", name: "Google", kind: "social" as const }] : []),
+    ...(p.oidc ?? []).map((o) => ({ id: o.id, name: o.name, kind: "oidc" as const })),
+  ];
+}
+
+/** The email's domain, lowercased (`""` when there is none). */
+function emailDomain(email: unknown): string {
+  return typeof email === "string" ? (email.split("@")[1] ?? "").trim().toLowerCase() : "";
+}
+
 /** BetterAuth options for a Xenon config (without `database`). */
 export function xenonAuthOptions(config: XenonConfig, extraPlugins: BetterAuthPlugin[] = []): BetterAuthOptions {
+  const mailer = resolveMailer(config);
+  const providers = config.auth?.providers;
+  const autoProvision = config.auth?.autoProvision;
+  const allowedDomains = new Set((autoProvision?.domains ?? []).map((d) => d.trim().toLowerCase().replace(/^@/, "")));
+  const twoFactorOptions = config.auth?.twoFactor;
+  const plugins: BetterAuthPlugin[] = [admin({ defaultRole: "editor", adminRoles: ["admin"] })];
+  if (twoFactorOptions !== false) {
+    plugins.push(twoFactor({ issuer: twoFactorOptions?.issuer ?? "Xenon" }) as unknown as BetterAuthPlugin);
+  }
+  if (providers?.oidc?.length) {
+    plugins.push(
+      genericOAuth({
+        config: providers.oidc.map((o) => ({
+          providerId: o.id,
+          name: o.name,
+          discoveryUrl: o.discoveryUrl,
+          clientId: o.clientId,
+          clientSecret: o.clientSecret,
+          scopes: [...(o.scopes ?? ["openid", "email", "profile"])],
+          pkce: true,
+        })),
+      }) as unknown as BetterAuthPlugin,
+    );
+  }
+  const social = (c: { clientId: string; clientSecret: string } | undefined) =>
+    c ? { clientId: c.clientId, clientSecret: c.clientSecret, disableImplicitSignUp: allowedDomains.size === 0 } : undefined;
+  const socialProviders = providers && (providers.github || providers.google)
+    ? {
+        ...(providers.github ? { github: social(providers.github)! } : {}),
+        ...(providers.google ? { google: social(providers.google)! } : {}),
+      }
+    : undefined;
   return {
     appName: "XenonCMS",
     secret: resolveSecret(config),
     baseURL: config.auth?.baseURL ?? process.env.XENON_URL ?? process.env.BETTER_AUTH_URL,
     basePath: `${config.api.path}/auth`,
     trustedOrigins: config.auth?.trustedOrigins ? [...config.auth.trustedOrigins] : undefined,
-    // Public sign-up is off: users are created by admins (or the first-run bootstrap).
-    emailAndPassword: { enabled: true, disableSignUp: true, minPasswordLength: 8 },
-    user: { modelName: AUTH_MODELS.user },
+    // Public sign-up is off: users are created by admins (or the first-run bootstrap), or join through
+    // a sign-in provider when `auth.autoProvision` allows their email domain.
+    emailAndPassword: {
+      enabled: true,
+      disableSignUp: true,
+      minPasswordLength: 8,
+      revokeSessionsOnPasswordReset: true,
+      resetPasswordTokenExpiresIn: 3600,
+      ...(mailer
+        ? {
+            sendResetPassword: async ({ user, url, token }: { user: { email: string; name?: string | null }; url: string; token: string }) => {
+              const origin = new URL(url).origin;
+              const link = `${origin}${config.admin.path}/reset-password?token=${encodeURIComponent(token)}`;
+              await mailer.send(passwordResetEmail({ to: user.email, name: user.name, url: link, site: new URL(url).host }));
+            },
+          }
+        : {}),
+    },
+    ...(socialProviders ? { socialProviders } : {}),
+    user: {
+      modelName: AUTH_MODELS.user,
+      // Sign-in providers may only create accounts on the auto-provision domains, for provider-verified emails.
+      validateUserInfo: ({ user, source }) => {
+        if (source.action !== "create-user" || source.method !== "oauth") return;
+        if (!allowedDomains.size) return { error: "signup_disabled", errorDescription: "Ask an admin to add you to the team first." };
+        if (user.emailVerified !== true || !allowedDomains.has(emailDomain(user.email))) {
+          return { error: "signup_disabled", errorDescription: "Your email can't be used to join this workspace." };
+        }
+      },
+    },
+    databaseHooks: {
+      user: {
+        create: {
+          // Admins and the first-run setup always pass a role; provider sign-ups get the auto-provision role.
+          before: async (user) => (user.role ? undefined : { data: { ...user, role: autoProvision?.role ?? "editor" } }),
+        },
+      },
+    },
     session: { modelName: AUTH_MODELS.session },
-    account: { modelName: AUTH_MODELS.account },
+    account: { modelName: AUTH_MODELS.account, accountLinking: { enabled: true } },
     verification: { modelName: AUTH_MODELS.verification },
-    plugins: [admin({ defaultRole: "editor", adminRoles: ["admin"] }), ...extraPlugins],
+    plugins: [...plugins, ...extraPlugins],
   };
+}
+
+/** The part of BetterAuth's internal context Xenon uses. */
+export interface AuthInternals {
+  internalAdapter: {
+    createVerificationValue(data: { identifier: string; value: string; expiresAt: Date }): Promise<unknown>;
+    findVerificationValue(identifier: string): Promise<{ value: string; expiresAt: Date } | null>;
+    deleteVerificationByIdentifier(identifier: string): Promise<void>;
+    findUserById(id: string): Promise<{ id: string; email: string; name?: string | null } | null>;
+    updateUser(id: string, data: Record<string, unknown>): Promise<unknown>;
+  };
+  adapter: { deleteMany(args: { model: string; where: { field: string; value: unknown }[] }): Promise<unknown> };
+}
+
+/** BetterAuth's internal context of an auth instance (verification rows, users). */
+export function authInternals(auth: XenonAuth): Promise<AuthInternals> {
+  return (auth as unknown as { $context: Promise<AuthInternals> }).$context;
 }
 
 export async function createXenonAuth(
@@ -160,5 +266,6 @@ export async function resolveUser(
     email: session.user.email,
     name: session.user.name ?? null,
     role: toRole(session.user.role, config),
+    ...((session.user as { twoFactorEnabled?: boolean }).twoFactorEnabled === true ? { twoFactorEnabled: true } : {}),
   };
 }
