@@ -1,6 +1,6 @@
 # xenon-cms
 
-A lightweight, code-first headless CMS that lives inside your Next.js app.
+A lightweight, code-first, framework-agnostic headless CMS for TypeScript. It lives inside your app: Next.js, Astro, TanStack Start, SvelteKit, Nuxt, Hono, Express, or any Web-standard server.
 
 [![npm](https://img.shields.io/npm/v/xenon-cms)](https://www.npmjs.com/package/xenon-cms)
 [![npm downloads](https://img.shields.io/npm/dm/xenon-cms)](https://www.npmjs.com/package/xenon-cms)
@@ -10,16 +10,16 @@ A lightweight, code-first headless CMS that lives inside your Next.js app.
 ![The XenonCMS admin dashboard](https://raw.githubusercontent.com/Grenish/xenon/main/.github/assets/admin-dashboard.png)
 
 - **Code-first schema.** Collections and fields are TypeScript; document types are inferred from them.
-- **Next.js native.** A Local API for Server Components, a REST handler, and an admin UI mounted as one page.
+- **Framework-agnostic.** A Local API, a Web-standard REST handler (`xenon-cms/http`), and a full admin UI: a React page in Next.js, or a prebuilt mounted app (`createAdminHandler`) on any other host, no React needed. First-party adapters: `xenon-cms/next`, `xenon-cms/astro`, `xenon-cms/tanstack-start`.
 - **Postgres storage.** Any Postgres server, or embedded PGlite with zero setup for local development.
 - **Drafts and publishing**, media uploads (local disk or S3/R2), rich text (Tiptap), roles (admin / editor).
 - **Cache-aware.** Publishing expires the right `cacheTag`s, so cached pages update immediately.
 
-Requires Next.js 16+ and React 19+. ESM only.
+ESM only. The Next.js integration requires Next.js 16+ and React 19+; other hosts need no React.
 
 ## Install
 
-Add XenonCMS to an existing Next.js project. This writes the config, the API route and the admin page, then installs the dependencies:
+Add XenonCMS to an existing project. `init` detects your framework (Next.js, Astro, TanStack Start, SvelteKit, Nuxt, Hono, Express), writes the config, the API route and the admin route, then installs the dependencies:
 
 ```bash
 npx xenon-cms init             # or: bunx xenon-cms init
