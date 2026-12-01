@@ -28,11 +28,13 @@ export const adminHandler = createAdminHandler(config, { xenon });
 
 ## Mount the API and Admin SPA
 
-Create two rest-parameter `+server.ts` routes. In SvelteKit, `[...path]` matches zero or more segments, so `/admin` and `/admin/collections/posts` both route cleanly:
+Create two rest-parameter `+server.ts` routes. In SvelteKit, `[...path]` matches zero or more segments, so `/admin` and `/admin/collections/posts` both route cleanly.
+
+SvelteKit 3 uses Node subpath imports (`#lib/*` in `package.json`, with the `.ts` extension for `svelte-check`). On SvelteKit 2, replace `#lib/server/xenon.ts` with `$lib/server/xenon`:
 
 ```ts title="src/routes/api/xenon/[...path]/+server.ts"
 import type { RequestHandler } from "./$types";
-import { apiHandler } from "$lib/server/xenon";
+import { apiHandler } from "#lib/server/xenon.ts";
 
 const handle: RequestHandler = ({ request }) => apiHandler(request);
 
@@ -46,7 +48,7 @@ export const fallback = handle;
 
 ```ts title="src/routes/admin/[...path]/+server.ts"
 import type { RequestHandler } from "./$types";
-import { adminHandler } from "$lib/server/xenon";
+import { adminHandler } from "#lib/server/xenon.ts";
 
 const handle: RequestHandler = ({ request }) => adminHandler(request);
 
@@ -56,14 +58,14 @@ export const fallback = handle;
 
 ## Query and render rich text
 
-Load documents in `+page.server.ts` and convert rich text to sanitized HTML with `xenon-cms/html`:
+Load documents in `+page.server.ts` and convert rich text to sanitized HTML with `xenon-cms/html` (use `$lib/server/xenon.config` and `$lib/server/xenon` on SvelteKit 2):
 
 ```ts title="src/routes/posts/[slug]/+page.server.ts"
 import { error } from "@sveltejs/kit";
 import { isPreviewRequest } from "xenon-cms/http";
 import { renderRichTextToHtml } from "xenon-cms/html";
-import config from "$lib/server/xenon.config";
-import { xenon } from "$lib/server/xenon";
+import config from "#lib/server/xenon.config.ts";
+import { xenon } from "#lib/server/xenon.ts";
 import type { PageServerLoad } from "./$types";
 
 export const load: PageServerLoad = async ({ params, request }) => {

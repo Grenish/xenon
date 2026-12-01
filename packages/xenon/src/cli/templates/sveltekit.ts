@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
+  dependencyMajorVersion,
   findFirstExisting,
   hasDependency,
   renderEnvExample,
@@ -22,6 +23,22 @@ const VITE_CONFIG_CANDIDATES = [
   "vite.config.mjs",
 ];
 
+/**
+ * SvelteKit 3 removed `$lib` in favor of Node subpath imports (`#lib/*` in `package.json`),
+ * and `svelte-check` requires the `.ts` extension when `#lib/*` maps directly to `./src/lib/*`.
+ */
+function resolveServerLibImport(ctx: ProjectContext): string {
+  const imports = ctx.pkg?.imports;
+  if (imports && typeof imports === "object" && ("#lib/*" in imports || "#lib" in imports)) {
+    return "#lib/server/xenon.ts";
+  }
+  const major = dependencyMajorVersion(ctx.pkg, "@sveltejs/kit");
+  if (major !== null && major < 3) {
+    return "$lib/server/xenon";
+  }
+  return "#lib/server/xenon.ts";
+}
+
 export const sveltekitTemplate: FrameworkTemplate = {
   id: "sveltekit",
   label: "SvelteKit",
@@ -30,12 +47,19 @@ export const sveltekitTemplate: FrameworkTemplate = {
   detect(ctx) {
     if (hasDependency(ctx.pkg, "@sveltejs/kit")) return 100;
     if (findFirstExisting(ctx.cwd, SVELTE_CONFIG_CANDIDATES) !== null) return 90;
+    const viteConfig = findFirstExisting(ctx.cwd, VITE_CONFIG_CANDIDATES);
+    if (viteConfig !== null) {
+      try {
+        if (readFileSync(join(ctx.cwd, viteConfig), "utf8").includes("@sveltejs/kit")) return 90;
+      } catch { /* ignore unreadable config */ }
+    }
     return 0;
   },
 
   generate(ctx: ProjectContext, options: TemplateGenerateOptions): TemplateResult {
     const configPath = "src/lib/server/xenon.config.ts";
     const serverLibPath = "src/lib/server/xenon.ts";
+    const serverLibImport = resolveServerLibImport(ctx);
     const apiSegs = routeSegments(options.apiPath);
     const adminSegs = routeSegments(options.adminPath);
 
@@ -57,7 +81,7 @@ export const adminHandler = createAdminHandler(config, { xenon });
       {
         path: apiRoutePath,
         content: `import type { RequestHandler } from "./$types";
-import { apiHandler } from "$lib/server/xenon";
+import { apiHandler } from ${JSON.stringify(serverLibImport)};
 
 const handle: RequestHandler = ({ request }) => apiHandler(request);
 
@@ -72,7 +96,7 @@ export const fallback = handle;
       {
         path: adminRoutePath,
         content: `import type { RequestHandler } from "./$types";
-import { adminHandler } from "$lib/server/xenon";
+import { adminHandler } from ${JSON.stringify(serverLibImport)};
 
 const handle: RequestHandler = ({ request }) => adminHandler(request);
 

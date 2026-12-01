@@ -20,7 +20,8 @@ export const expressTemplate: FrameworkTemplate = {
     const baseDir = ctx.hasSrcDir ? "src/" : "";
     const configPath = `${baseDir}xenon.config.ts`;
     const mountPath = `${baseDir}xenon.ts`;
-    const configImport = configImportSpecifier(mountPath, configPath, ctx.atAliasDir);
+    // Express typically runs unbundled on Node ESM (Node >=22.18 type stripping or tsx), which requires the `.ts` extension.
+    const configImport = configImportSpecifier(mountPath, configPath, null, { keepExtension: true });
 
     const files: GeneratedFile[] = [
       { path: configPath, content: renderXenonConfig(options) },
@@ -102,6 +103,7 @@ export function mountXenon(app: Express): void {
 
     const notes: string[] = [
       `Call \`mountXenon(app)\` from \`${mountPath}\` BEFORE \`express.json()\` so request bodies stream cleanly to Xenon`,
+      "Run with Node >=22.18 (`node --env-file=.env server.ts`), `tsx`, or enable `rewriteRelativeImportExtensions` in `tsconfig.json` for `tsc` builds",
     ];
     if (options.db === "postgres") {
       notes.push("Set `DATABASE_URL` in `.env`");

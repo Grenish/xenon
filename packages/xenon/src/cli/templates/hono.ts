@@ -20,7 +20,13 @@ export const honoTemplate: FrameworkTemplate = {
     const baseDir = ctx.hasSrcDir ? "src/" : "";
     const configPath = `${baseDir}xenon.config.ts`;
     const mountPath = `${baseDir}xenon.ts`;
-    const configImport = configImportSpecifier(mountPath, configPath, ctx.atAliasDir);
+    const keepExtension = ctx.pm !== "bun";
+    const configImport = configImportSpecifier(
+      mountPath,
+      configPath,
+      keepExtension ? null : ctx.atAliasDir,
+      { keepExtension },
+    );
 
     const files: GeneratedFile[] = [
       { path: configPath, content: renderXenonConfig(options) },
@@ -54,6 +60,9 @@ export function registerXenon(app: Hono): void {
     const notes: string[] = [
       `Call \`registerXenon(app)\` from \`${mountPath}\` in your Hono server entrypoint`,
     ];
+    if (keepExtension) {
+      notes.push("Run with Node >=22.18 (native TypeScript), `tsx`, or enable `rewriteRelativeImportExtensions` in `tsconfig.json` for `tsc` builds");
+    }
     if (options.db === "postgres") {
       notes.push("Set `DATABASE_URL` in `.env`");
     }

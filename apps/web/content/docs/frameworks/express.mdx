@@ -19,7 +19,7 @@ npx xenon-cms init --framework express
 import { Readable } from "node:stream";
 import type { Express, RequestHandler } from "express";
 import { createAdminHandler, createHandler, getHttpXenon, type XenonHttpHandler } from "xenon-cms/http";
-import config from "./xenon.config";
+import config from "./xenon.config.ts";
 
 export const xenon = getHttpXenon(config);
 export const apiHandler = createHandler(config, { xenon });
@@ -76,7 +76,7 @@ Register `mountXenon(app)` **before** `express.json()` or `express.urlencoded()`
 ```ts title="src/server.ts"
 import express from "express";
 import { renderRichTextToHtml } from "xenon-cms/html";
-import { mountXenon, xenon } from "./xenon";
+import { mountXenon, xenon } from "./xenon.ts";
 
 const app = express();
 
@@ -93,6 +93,8 @@ app.get("/posts/:slug", async (req, res) => {
 
 app.listen(3000);
 ```
+
+Run directly with Node >=22.18 native TypeScript type stripping (`node --env-file=.env src/server.ts`) or `tsx`. If you compile with `tsc` (`moduleResolution: "nodenext"`), enable `rewriteRelativeImportExtensions: true` in `tsconfig.json` so `.ts` relative imports emit as `.js`.
 
 If Express runs behind a reverse proxy, set `app.set("trust proxy", true)` so `req.protocol` and `req.get("host")` match your public origin for cookie-authenticated Origin checks.
 

@@ -1,11 +1,11 @@
 ---
 title: Hono
-description: Run Xenon on Hono across Bun, Node.js, Deno, and Cloudflare Workers with createHandler and createAdminHandler.
+description: Run Xenon on Hono across Bun, Node.js, Deno, and Cloudflare Workers.
 ---
 
 ## Overview
 
-Hono uses Web Standard `Request` and `Response` primitives directly, making it a three-line mount for both Xenon's REST/Auth API and its prebuilt Admin SPA across Bun, Node.js, Deno, and Cloudflare Workers.
+Hono uses Web Standard `Request` and `Response` primitives directly, making it a three-line mount for both Xenon's REST/Auth API and its prebuilt Admin SPA across Bun, Node.js, and Deno (and Cloudflare Workers via `xenon-cms/cloudflare`).
 
 You can scaffold the config and mount helper automatically:
 
@@ -19,7 +19,7 @@ npx xenon-cms init --framework hono
 import { Hono } from "hono";
 import { createAdminHandler, createHandler, getHttpXenon } from "xenon-cms/http";
 import { renderRichTextToHtml } from "xenon-cms/html";
-import config from "./xenon.config";
+import config from "./xenon.config.ts";
 
 const xenon = getHttpXenon(config);
 const apiHandler = createHandler(config, { xenon });
@@ -42,16 +42,19 @@ app.get("/posts/:slug", async (c) => {
 export default app;
 ```
 
+The explicit `.ts` import runs unbundled on Node >=22.18 (with `@hono/node-server`), `tsx`, Bun, and Deno. If you compile with `tsc`, enable `rewriteRelativeImportExtensions: true` in `tsconfig.json`.
+
 ## Edge and Cloudflare Workers notes
 
-- `xenon-cms/http` and `createAdminHandler` use Web Standard APIs with no `node:fs` requirement. The Admin SPA assets load lazily on the first admin request, so API-only Workers never pull the Admin UI bundle into memory.
-- On Cloudflare Workers, pair `xenon-cms/drizzle` (with Neon or Hyperdrive) and `S3StorageAdapter` (Cloudflare R2) instead of embedded PGlite or local disk storage.
+- `xenon-cms/http` and `createAdminHandler` use Web Standard APIs with no `node:fs` requirement. The Admin SPA assets load lazily on the first admin request, so API-only servers never pull the Admin UI bundle into memory.
+- On Cloudflare Workers, use `createXenonWorker` from `xenon-cms/cloudflare` (see the [Cloudflare Workers](/docs/frameworks/cloudflare-workers) page).
 - If you mount Xenon inside a Hono sub-router that strips its mount prefix before forwarding requests, pass `basePath: ""` to `createHandler` or `createAdminHandler`.
 
 ## Next steps
 
 <Cards>
 
+  <Card href="/docs/frameworks/cloudflare-workers" title="Cloudflare Workers" />
   <Card href="/docs/frameworks/express" title="Express" />
   <Card href="/docs/guides/storage-s3" title="S3-compatible storage" />
 

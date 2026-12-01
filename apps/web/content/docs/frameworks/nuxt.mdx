@@ -26,13 +26,27 @@ export const xenonAdminHandler = createAdminHandler(config, { xenon });
 
 ## Mount the API and Admin SPA
 
-Use Nitro catch-all routes under `server/routes/` so both `/api/xenon/**` and `/admin/**` map directly to their configured paths:
+In Nitro, `[...].ts` catch-all routes match nested paths (`/<path>/**`) but not the exact root (`/<path>`). Pair each `[...].ts` route with an `index.ts` route under `server/routes/` so both `/admin` and `/admin/**` (and `/api/xenon` + `/api/xenon/**`) map to Xenon:
+
+```ts title="server/routes/api/xenon/index.ts"
+import { defineEventHandler, toWebRequest } from "h3";
+import { xenonApiHandler } from "../../../utils/xenon";
+
+export default defineEventHandler((event) => xenonApiHandler(toWebRequest(event)));
+```
 
 ```ts title="server/routes/api/xenon/[...].ts"
 import { defineEventHandler, toWebRequest } from "h3";
-import { xenonApiHandler } from "../../utils/xenon";
+import { xenonApiHandler } from "../../../utils/xenon";
 
 export default defineEventHandler((event) => xenonApiHandler(toWebRequest(event)));
+```
+
+```ts title="server/routes/admin/index.ts"
+import { defineEventHandler, toWebRequest } from "h3";
+import { xenonAdminHandler } from "../../utils/xenon";
+
+export default defineEventHandler((event) => xenonAdminHandler(toWebRequest(event)));
 ```
 
 ```ts title="server/routes/admin/[...].ts"
@@ -66,7 +80,9 @@ export default defineEventHandler(async (event) => {
 });
 ```
 
-```vue title="pages/posts/[slug].vue"
+Place the page under `app/pages/` on Nuxt 4 (and make sure `app/app.vue` renders `<NuxtPage />` instead of the starter `<NuxtWelcome />`). On Nuxt 3, place the page at `pages/posts/[slug].vue`:
+
+```vue title="app/pages/posts/[slug].vue"
 <script setup lang="ts">
 const route = useRoute();
 const { data: post } = await useFetch(`/api/posts/${route.params.slug}`);

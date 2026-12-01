@@ -42,6 +42,20 @@ export function hasDependency(pkg: Record<string, unknown> | null, name: string)
   return false;
 }
 
+/** Extracts the leading major version number of a declared dependency, or `null` when unavailable. */
+export function dependencyMajorVersion(pkg: Record<string, unknown> | null, name: string): number | null {
+  if (!pkg) return null;
+  for (const section of ["dependencies", "devDependencies", "peerDependencies"] as const) {
+    const map = pkg[section] as Record<string, unknown> | undefined;
+    if (!map || typeof map !== "object" || !Object.hasOwn(map, name)) continue;
+    const raw = map[name];
+    if (typeof raw !== "string") return null;
+    const match = /\d+/.exec(raw);
+    return match ? Number.parseInt(match[0], 10) : null;
+  }
+  return null;
+}
+
 export function detectPackageManager(cwd: string): PackageManager {
   if (existsSync(join(cwd, "bun.lock")) || existsSync(join(cwd, "bun.lockb"))) return "bun";
   if (existsSync(join(cwd, "pnpm-lock.yaml"))) return "pnpm";
@@ -75,15 +89,21 @@ export function detectProjectContext(cwd: string): ProjectContext {
 /**
  * Computes an import specifier from `fromFile` to `configFile` (both POSIX relative to `cwd`),
  * preferring `@/...` when `tsconfig.json` defines a matching `@/*` alias.
+ * Pass `{ keepExtension: true }` for unbundled Node ESM runtimes (e.g. Node >=22.18 type stripping).
  */
-export function configImportSpecifier(fromFile: string, configFile: string, atAliasDir: string | null): string {
-  const withoutExt = configFile.replace(/\.[cm]?tsx?$/, "");
+export function configImportSpecifier(
+  fromFile: string,
+  configFile: string,
+  atAliasDir: string | null,
+  options?: { keepExtension?: boolean },
+): string {
+  const target = options?.keepExtension ? configFile : configFile.replace(/\.[cm]?tsx?$/, "");
   if (atAliasDir !== null) {
-    if (atAliasDir === ".") return `@/${withoutExt}`;
+    if (atAliasDir === ".") return `@/${target}`;
     const prefix = `${atAliasDir.replace(/\/+$/, "")}/`;
-    if (withoutExt.startsWith(prefix)) return `@/${withoutExt.slice(prefix.length)}`;
+    if (target.startsWith(prefix)) return `@/${target.slice(prefix.length)}`;
   }
-  const rel = posix.relative(posix.dirname(fromFile), withoutExt);
+  const rel = posix.relative(posix.dirname(fromFile), target);
   return rel.startsWith(".") ? rel : `./${rel}`;
 }
 
