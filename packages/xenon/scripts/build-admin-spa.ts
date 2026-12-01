@@ -26,10 +26,10 @@ const files: Record<string, AssetFile> = {};
 function add(base: string, ext: string, type: string, data: string | Uint8Array): string {
   const h = hash(data);
   const name = `${base}-${h}.${ext}`;
-  files[name] =
-    typeof data === "string"
-      ? { type, etag: `"${h}"`, size: Buffer.byteLength(data), encoding: "text", data }
-      : { type, etag: `"${h}"`, size: data.byteLength, encoding: "base64", data: Buffer.from(data).toString("base64") };
+  const bytes = typeof data === "string" ? Buffer.from(data, "utf8") : Buffer.from(data);
+  // Every body is stored base64, text included: host bundlers run text-replace passes over dependency code
+  // (e.g. Nitro rewrites `typeof window` → "undefined"), which would corrupt a raw JS/CSS string literal.
+  files[name] = { type, etag: `"${h}"`, size: bytes.byteLength, encoding: "base64", data: bytes.toString("base64") };
   return name;
 }
 
@@ -94,5 +94,5 @@ writeFileSync(
 
 const kb = (n: number) => `${(n / 1024).toFixed(0)} KB`;
 const jsSize = files[script]!.size;
-const gz = Bun.gzipSync(files[script]!.data).length;
+const gz = Bun.gzipSync(Buffer.from(files[script]!.data, "base64")).length;
 console.log(`[xenon] admin SPA: ${script} ${kb(jsSize)} (${kb(gz)} gzip), ${style}, ${fontNames.size} fonts`);

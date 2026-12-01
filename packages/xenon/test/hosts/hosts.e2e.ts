@@ -27,6 +27,28 @@ interface FixtureSpec {
   readyPath?: string;
   requiresBin?: string;
   extraEnv?: (origin: string, port: number) => Record<string, string>;
+  /** Skip the fixture unless this env var is set. */
+  requiresEnv?: string;
+  /** Runs before the build; returns extra env (e.g. a fresh database). */
+  prepare?: () => Promise<Record<string, string>>;
+  /** Extra time for slow starters (wrangler). */
+  readyTimeoutMs?: number;
+}
+
+/** A fresh Postgres schema per run, reached via `?search_path=` (postgres.js passes it as a connection parameter). */
+async function freshPostgresSchema(): Promise<Record<string, string>> {
+  const base = process.env.XENON_TEST_DATABASE_URL!;
+  const { default: postgres } = await import("postgres");
+  const schema = `xenon_hosts_${Date.now().toString(36)}`;
+  const sql = postgres(base, { max: 1 });
+  try {
+    await sql.unsafe(`create schema "${schema}"`);
+  } finally {
+    await sql.end();
+  }
+  const url = new URL(base);
+  url.searchParams.set("search_path", schema);
+  return { DATABASE_URL: url.toString() };
 }
 
 const FIXTURES: readonly FixtureSpec[] = [
@@ -70,6 +92,24 @@ const FIXTURES: readonly FixtureSpec[] = [
     requiresBin: "deno",
     buildCmd: ["deno", "check", "main.ts"],
     startCmd: () => ["deno", "run", "--allow-net", "--allow-env", "--allow-read", "--allow-write", "main.ts"],
+  },
+  {
+    name: "Cloudflare Workers (wrangler dev, memory)",
+    dir: join(FIXTURES_DIR, "cloudflare"),
+    buildCmd: ["bun", "run", "build"],
+    startCmd: () => ["node", "./serve.mjs"],
+    prepare: async () => ({ DATABASE_URL: "" }),
+    readyTimeoutMs: 90_000,
+  },
+  {
+    // Catches socket reuse across requests (BUG-workers-2). Runs when XENON_TEST_DATABASE_URL is set (CI has Postgres).
+    name: "Cloudflare Workers (wrangler dev, per-request Postgres)",
+    dir: join(FIXTURES_DIR, "cloudflare"),
+    buildCmd: ["bun", "run", "build"],
+    startCmd: () => ["node", "./serve.mjs"],
+    requiresEnv: "XENON_TEST_DATABASE_URL",
+    prepare: freshPostgresSchema,
+    readyTimeoutMs: 90_000,
   },
 ];
 
@@ -175,6 +215,10 @@ for (const fixture of FIXTURES) {
     console.warn(`[test:hosts] Skipping ${fixture.name}: "${fixture.requiresBin}" not found on PATH.`);
     continue;
   }
+  if (fixture.requiresEnv && !process.env[fixture.requiresEnv]) {
+    console.warn(`[test:hosts] Skipping ${fixture.name}: set ${fixture.requiresEnv} to run it.`);
+    continue;
+  }
 
   let proc: ChildProcess | null = null;
   let uploadDir = "";
@@ -189,6 +233,7 @@ for (const fixture of FIXTURES) {
 
   describe(`fixture lifecycle: ${fixture.name}`, () => {
     beforeAll(async () => {
+      const prepared = fixture.prepare ? await fixture.prepare() : {};
       const port = await getFreePort();
       host.origin = `http://127.0.0.1:${port}`;
       uploadDir = mkdtempSync(join(tmpdir(), "xenon-host-uploads-"));
@@ -203,6 +248,7 @@ for (const fixture of FIXTURES) {
         NEXT_TELEMETRY_DISABLED: "1",
         NUXT_TELEMETRY_DISABLED: "1",
         ...fixture.extraEnv?.(host.origin, port),
+        ...prepared,
       };
 
       // Refresh local xenon-cms dependency and build the fixture app cleanly.
@@ -220,7 +266,7 @@ for (const fixture of FIXTURES) {
       proc.stdout?.on("data", (chunk) => { output += String(chunk); });
       proc.stderr?.on("data", (chunk) => { output += String(chunk); });
 
-      await waitForReady(host.origin, fixture.readyPath ?? "/admin", proc, () => output);
+      await waitForReady(host.origin, fixture.readyPath ?? "/admin", proc, () => output, fixture.readyTimeoutMs);
     }, 180_000);
 
     afterAll(async () => {
