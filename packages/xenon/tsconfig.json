@@ -17,6 +17,7 @@
   "include": [
     "src",
     "test",
+    "scripts",
     "tsup.config.ts"
   ]
 }

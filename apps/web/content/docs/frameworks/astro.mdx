@@ -1,0 +1,111 @@
+---
+title: Astro
+description: Mount Xenon's REST API and Admin SPA in Astro with zero host React using xenon-cms/astro.
+---
+
+## Overview
+
+The `xenon-cms/astro` adapter wraps Xenon's Web Standard HTTP handler and mounted Admin SPA as Astro `APIRoute` endpoints. Because the mounted Admin SPA bundles its own React runtime, your Astro site does not need `@astrojs/react` or React installed.
+
+You can scaffold these files automatically in an existing Astro project:
+
+```bash
+npx xenon-cms init --framework astro
+```
+
+## Install dependencies
+
+Install `xenon-cms`, a Postgres driver (`postgres` for production or `@electric-sql/pglite` for local development), and an Astro server adapter such as `@astrojs/node` or `@astrojs/vercel`. (If you deploy directly to Cloudflare Workers, use `xenon-cms/cloudflare` — see the [Cloudflare Workers](/docs/frameworks/cloudflare-workers) page.)
+
+```bash
+npm install xenon-cms @electric-sql/pglite @astrojs/node
+```
+
+## Wire the adapter
+
+Create one shared module exporting `createXenonAstro(config)` so your API route, Admin SPA route, and `.astro` pages share the same `XenonInstance`:
+
+```ts title="src/lib/xenon.ts"
+import config from "../xenon.config";
+import { createXenonAstro } from "xenon-cms/astro";
+
+export const xenon = createXenonAstro(config);
+```
+
+Mount the REST/Auth API and the Admin SPA using catch-all server endpoints with `prerender = false`:
+
+```ts title="src/pages/api/xenon/[...path].ts"
+import { xenon } from "../../../lib/xenon";
+
+export const prerender = false;
+export const ALL = xenon.api;
+```
+
+```ts title="src/pages/admin/[...path].ts"
+import { xenon } from "../../lib/xenon";
+
+export const prerender = false;
+export const ALL = xenon.admin;
+```
+
+Exporting `ALL` on the admin route ensures `GET`, `HEAD`, and `405 Method Not Allowed` responses behave consistently across Astro adapters.
+
+## Query and render content
+
+Query documents directly through `xenon.xenon` in `.astro` frontmatter and render rich-text fields to sanitized HTML with `xenon-cms/html`:
+
+```astro title="src/pages/posts/[slug].astro"
+---
+import { isPreviewRequest } from "xenon-cms/http";
+import { renderRichTextToHtml } from "xenon-cms/html";
+import config from "../../xenon.config";
+import { xenon } from "../../lib/xenon";
+
+export const prerender = false;
+
+const draft = await isPreviewRequest(config, Astro.request);
+const post = await xenon.xenon.findBySlug({
+  collection: "posts",
+  slug: Astro.params.slug!,
+  draft,
+});
+
+if (!post) return new Response("Not found", { status: 404 });
+const bodyHtml = renderRichTextToHtml(post.body);
+---
+
+<article>
+  <h1>{post.title}</h1>
+  <div set:html={bodyHtml} />
+</article>
+```
+
+## Vite and origin settings
+
+When using embedded PGlite during local development or Node builds, keep `@electric-sql/pglite` external so Vite preserves its WASM and data files. If non-browser clients (such as `curl` or webhooks using a Bearer API key) send form or multipart uploads to `/api/xenon/*`, set `security.checkOrigin: false` and rely on Xenon's built-in trusted-`Origin` check for cookie-authenticated writes:
+
+```ts title="astro.config.mjs"
+import node from "@astrojs/node";
+import { defineConfig } from "astro/config";
+
+export default defineConfig({
+  adapter: node({ mode: "standalone" }),
+  security: {
+    checkOrigin: false,
+  },
+  vite: {
+    ssr: {
+      external: ["@electric-sql/pglite"],
+    },
+  },
+});
+```
+
+## Next steps
+
+<Cards>
+
+  <Card href="/docs/frameworks/tanstack-start" title="TanStack Start" />
+  <Card href="/docs/guides/querying" title="Querying content" />
+
+</Cards>

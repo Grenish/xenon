@@ -10,6 +10,7 @@
     "build": "bun run --filter './packages/*' build",
     "dev": "bun run --filter xenon-cms dev",
     "test": "bun run --filter './packages/*' test",
+    "test:hosts": "bun run --filter xenon-cms test:hosts",
     "typecheck": "bun run --filter '*' typecheck",
     "playground": "bun run --filter playground dev",
     "web": "bun run --filter web dev",

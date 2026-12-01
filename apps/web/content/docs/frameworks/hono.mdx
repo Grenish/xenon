@@ -1,0 +1,61 @@
+---
+title: Hono
+description: Run Xenon on Hono across Bun, Node.js, Deno, and Cloudflare Workers.
+---
+
+## Overview
+
+Hono uses Web Standard `Request` and `Response` primitives directly, making it a three-line mount for both Xenon's REST/Auth API and its prebuilt Admin SPA across Bun, Node.js, and Deno (and Cloudflare Workers via `xenon-cms/cloudflare`).
+
+You can scaffold the config and mount helper automatically:
+
+```bash
+npx xenon-cms init --framework hono
+```
+
+## Mount Xenon on a Hono app
+
+```ts title="src/index.ts"
+import { Hono } from "hono";
+import { createAdminHandler, createHandler, getHttpXenon } from "xenon-cms/http";
+import { renderRichTextToHtml } from "xenon-cms/html";
+import config from "./xenon.config.ts";
+
+const xenon = getHttpXenon(config);
+const apiHandler = createHandler(config, { xenon });
+const adminHandler = createAdminHandler(config, { xenon });
+
+const app = new Hono();
+
+app.all("/api/xenon", (c) => apiHandler(c.req.raw));
+app.all("/api/xenon/*", (c) => apiHandler(c.req.raw));
+
+app.all("/admin", (c) => adminHandler(c.req.raw));
+app.all("/admin/*", (c) => adminHandler(c.req.raw));
+
+app.get("/posts/:slug", async (c) => {
+  const post = await xenon.findBySlug({ collection: "posts", slug: c.req.param("slug") });
+  if (!post) return c.text("Not found", 404);
+  return c.html(`<article><h1>${post.title}</h1>${renderRichTextToHtml(post.body)}</article>`);
+});
+
+export default app;
+```
+
+The explicit `.ts` import runs unbundled on Node >=22.18 (with `@hono/node-server`), `tsx`, Bun, and Deno. If you compile with `tsc`, enable `rewriteRelativeImportExtensions: true` in `tsconfig.json`.
+
+## Edge and Cloudflare Workers notes
+
+- `xenon-cms/http` and `createAdminHandler` use Web Standard APIs with no `node:fs` requirement. The Admin SPA assets load lazily on the first admin request, so API-only servers never pull the Admin UI bundle into memory.
+- On Cloudflare Workers, use `createXenonWorker` from `xenon-cms/cloudflare` (see the [Cloudflare Workers](/docs/frameworks/cloudflare-workers) page).
+- If you mount Xenon inside a Hono sub-router that strips its mount prefix before forwarding requests, pass `basePath: ""` to `createHandler` or `createAdminHandler`.
+
+## Next steps
+
+<Cards>
+
+  <Card href="/docs/frameworks/cloudflare-workers" title="Cloudflare Workers" />
+  <Card href="/docs/frameworks/express" title="Express" />
+  <Card href="/docs/guides/storage-s3" title="S3-compatible storage" />
+
+</Cards>

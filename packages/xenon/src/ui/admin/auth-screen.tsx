@@ -71,7 +71,7 @@ export function AuthScreen({ mode }: { mode: "login" | "setup" }) {
             </p>
           </div>
 
-          <form onSubmit={onSubmit} className="xe:flex xe:flex-col xe:gap-5">
+          <form method="post" onSubmit={onSubmit} className="xe:flex xe:flex-col xe:gap-5">
             {error && (
               <p role="alert" className="xe:flex xe:items-start xe:gap-2 xe:rounded-md xe:bg-pill-changed xe:px-3 xe:py-2.5 xe:text-sm xe:text-destructive xe:dark:bg-destructive/10">
                 <RiErrorWarningLine className="xe:mt-0.5 xe:size-4 xe:shrink-0" />

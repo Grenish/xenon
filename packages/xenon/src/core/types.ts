@@ -17,15 +17,19 @@ export type Prettify<T> = { [K in keyof T]: T[K] } & {};
 /*                                  Rich text                                 */
 /* -------------------------------------------------------------------------- */
 
+/** Mark/node attributes. JSON values (what `editor.getJSON()` produces), so documents are serializable as-is
+ * (e.g. TanStack Start `createServerFn` return types, RSC props). */
+export type RichTextAttrs = { [key: string]: JsonValue };
+
 export interface RichTextMark {
   type: string;
-  attrs?: Record<string, unknown>;
+  attrs?: RichTextAttrs;
 }
 
 /** A ProseMirror / Tiptap JSON node. */
 export interface RichTextNode {
   type: string;
-  attrs?: Record<string, unknown>;
+  attrs?: RichTextAttrs;
   content?: RichTextNode[];
   marks?: RichTextMark[];
   text?: string;

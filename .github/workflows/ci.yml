@@ -58,6 +58,47 @@ jobs:
           BASE_REF: ${{ github.base_ref }}
         run: bunx changeset status --since="origin/$BASE_REF" || echo "::notice::No changeset in this PR. Add one with 'bun run changeset' if it changes a published package."
 
+  host-conformance:
+    name: Host adapter conformance (Next, Astro, TanStack, SvelteKit, Nuxt, Deno, Workers)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    needs: check
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: xenon
+          POSTGRES_PASSWORD: xenon
+          POSTGRES_DB: xenon_hosts
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U xenon -d xenon_hosts"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      # Workers + per-request Postgres fixture (catches socket reuse across requests).
+      XENON_TEST_DATABASE_URL: postgres://xenon:xenon@127.0.0.1:5432/xenon_hosts
+      WRANGLER_SEND_METRICS: "false"
+      ASTRO_TELEMETRY_DISABLED: "1"
+      NEXT_TELEMETRY_DISABLED: "1"
+      NUXT_TELEMETRY_DISABLED: "1"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: .bun-version
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: 2.x
+      - run: bun install --frozen-lockfile
+      - run: bun run build
+      - run: bun run test:hosts
+
   bench:
     name: Benchmarks (informational)
     runs-on: ubuntu-latest

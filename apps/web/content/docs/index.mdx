@@ -1,6 +1,6 @@
 ---
 title: Introduction to Xenon
-description: Xenon is a code-first, Next.js-native headless CMS with TypeScript schema definitions, built-in admin, and local server queries.
+description: Xenon is a code-first, framework-agnostic headless CMS with TypeScript schema definitions, built-in admin, and local server queries.
 ---
 
 ## Overview
@@ -25,7 +25,7 @@ export default defineConfig({
 });
 ```
 
-Xenon runs inside your Next.js application as a package rather than a separate hosted service. Your schemas, database connection, and storage adapters live directly in your source tree.
+Xenon runs inside your web application as a package rather than a separate hosted service. Your schemas, database connection, and storage adapters live directly in your source tree.
 
 ## Architecture
 
@@ -33,7 +33,7 @@ Xenon divides responsibilities across three distinct layers:
 
 1. **Schema and validation (`xenon-cms`)**: Define collections and fields with TypeScript type inference and runtime validation.
 2. **Storage and database (`xenon-cms/postgres`, `xenon-cms/storage/local`, `xenon-cms/storage/s3`)**: Pluggable adapters handle document persistence and binary file uploads.
-3. **Next.js App Router (`xenon-cms/next`)**: Server Component helpers, the `/admin` UI, and the `/api/xenon` REST route handler.
+3. **Host adapters (`xenon-cms/http`, `xenon-cms/next`, `xenon-cms/astro`, `xenon-cms/tanstack-start`)**: Web Standard HTTP handlers, the mounted `/admin` SPA (and RSC `AdminPage` on Next.js), and the `/api/xenon` REST route handler.
 
 ## Query in Server Components
 

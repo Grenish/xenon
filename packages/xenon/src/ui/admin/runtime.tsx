@@ -70,8 +70,16 @@ export function createHttpAdminAction(apiPath: string): AdminAction {
   };
 }
 
-/** Fetches the server-loaded admin route payload from `GET {apiPath}/_admin/data`. */
-export async function fetchAdminData(apiPath: string, path?: string, search?: string): Promise<AdminRouteData> {
+/**
+ * Fetches the server-loaded admin route payload from `GET {apiPath}/_admin/data`.
+ * Resolves `not-found` payloads (HTTP 404) too; throws on network errors, other error statuses and malformed bodies.
+ */
+export async function fetchAdminData(
+  apiPath: string,
+  path?: string,
+  search?: string,
+  init?: { signal?: AbortSignal },
+): Promise<AdminRouteData> {
   const base = apiPath.replace(/\/+$/, "");
   const params = new URLSearchParams(search?.startsWith("?") ? search.slice(1) : search);
   if (path !== undefined) params.set("path", path);
@@ -80,8 +88,14 @@ export async function fetchAdminData(apiPath: string, path?: string, search?: st
     method: "GET",
     credentials: "same-origin",
     cache: "no-store",
+    signal: init?.signal,
   });
-  return (await res.json()) as AdminRouteData;
+  if (!res.ok && res.status !== 404) throw new Error(`[xenon] Admin data request failed (${res.status}).`);
+  const json = (await res.json()) as unknown;
+  if (!json || typeof json !== "object" || typeof (json as { kind?: unknown }).kind !== "string") {
+    throw new Error("[xenon] Malformed admin data response.");
+  }
+  return json as AdminRouteData;
 }
 
 export function AdminRuntimeProvider(props: {

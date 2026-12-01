@@ -4,6 +4,8 @@
  */
 export { createHandler, extractRouteSegments, handleApiSegments, requireTrustedOrigin } from "./handler";
 export type { CreateHandlerOptions, XenonHttpHandler } from "./handler";
+export { createAdminHandler, DEFAULT_ADMIN_CSP } from "./admin-handler";
+export type { AdminAssetBundle, AdminAssetFile, CreateAdminHandlerOptions, XenonAdminHandler } from "./admin-handler";
 export { parseDraft, parsePopulate, parseQuery, parseReadQuery, parseSelect, parseWhere } from "./query";
 export type { ParsedQuery, ParsedReadQuery } from "./query";
 export {

@@ -4,7 +4,7 @@
 
 # XenonCMS
 
-**A code-first headless CMS for Next.js. Collections are TypeScript, content is typed, and the admin UI ships with your app.**
+**A code-first, framework-agnostic headless CMS. Collections are TypeScript, content is typed, and the admin UI ships with your app — on Next.js, Astro, TanStack Start, or any Web-standard server.**
 
 [![npm: xenon-cms](https://img.shields.io/npm/v/xenon-cms?label=xenon-cms&color=0f766e)](https://www.npmjs.com/package/xenon-cms)
 [![npm: create-xenon-app](https://img.shields.io/npm/v/create-xenon-app?label=create-xenon-app&color=0f766e)](https://www.npmjs.com/package/create-xenon-app)

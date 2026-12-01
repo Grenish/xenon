@@ -56,15 +56,17 @@ export function toRole(role: string | null | undefined): XenonRole {
   return role?.split(",").map((r) => r.trim()).includes("admin") ? "admin" : "editor";
 }
 
-const COMPARE_KEY = randomBytes(32);
+// Created on first use: Workers forbids random generation while modules load.
+let compareKey: Buffer | undefined;
 
 /**
  * Constant-time string comparison that hides length differences by comparing fixed-size HMAC
  * digests keyed with a per-process random secret.
  */
 export function safeEqual(a: string, b: string): boolean {
-  const ha = createHmac("sha256", COMPARE_KEY).update(a).digest();
-  const hb = createHmac("sha256", COMPARE_KEY).update(b).digest();
+  const key = (compareKey ??= randomBytes(32));
+  const ha = createHmac("sha256", key).update(a).digest();
+  const hb = createHmac("sha256", key).update(b).digest();
   return timingSafeEqual(ha, hb);
 }
 

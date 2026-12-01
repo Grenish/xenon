@@ -35,6 +35,13 @@ export interface HistoryRouterOptions {
   initialPathname?: string;
   /** Invoked on `router.refresh()` so HTTP/SPA hosts can re-fetch `/_admin/data`. */
   onRefresh?: () => void;
+  /** Invoked after `push` / `replace` (including `Link` clicks) changed the URL. Not called for Back/Forward. */
+  onNavigate?: (href: string) => void;
+  /**
+   * Admin base path (e.g. `"/admin"`). When set, same-origin URLs outside it are full page loads instead of
+   * client-side navigations.
+   */
+  basePath?: string;
 }
 
 /* ------------------------------------------------------------------ built-in History API router */
@@ -77,19 +84,31 @@ function isSameOriginUrl(href: string): boolean {
 /** Creates a framework-agnostic `AdminRouter` backed by the browser History API. */
 export function createHistoryRouter(options: HistoryRouterOptions = {}): AdminRouter {
   const fallback = options.initialPathname ?? "/";
+  const base = options.basePath?.replace(/\/+$/, "") ?? "";
+
+  /** `true` when `href` leaves the admin (only checked when `basePath` is set). */
+  function outsideBase(href: string): boolean {
+    if (!base || typeof window === "undefined") return false;
+    const { pathname } = new URL(href, window.location.href);
+    return pathname !== base && !pathname.startsWith(`${base}/`);
+  }
 
   function push(href: string, nav?: AdminNavigateOptions) {
     if (typeof window === "undefined") return;
+    if (outsideBase(href)) return window.location.assign(href);
     window.history.pushState(null, "", href);
     notifyHistoryListeners();
     if (nav?.scroll !== false) window.scrollTo?.(0, 0);
+    options.onNavigate?.(href);
   }
 
   function replace(href: string, nav?: AdminNavigateOptions) {
     if (typeof window === "undefined") return;
+    if (outsideBase(href)) return window.location.replace(href);
     window.history.replaceState(null, "", href);
     notifyHistoryListeners();
     if (nav?.scroll !== false) window.scrollTo?.(0, 0);
+    options.onNavigate?.(href);
   }
 
   function refresh() {
@@ -117,7 +136,8 @@ export function createHistoryRouter(options: HistoryRouterOptions = {}): AdminRo
         event.altKey ||
         target === "_blank" ||
         download !== undefined ||
-        !isSameOriginUrl(href)
+        !isSameOriginUrl(href) ||
+        outsideBase(href)
       ) {
         return;
       }

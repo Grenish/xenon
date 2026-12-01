@@ -87,7 +87,7 @@ function Section({ title, description, children, footer, onSubmit, danger }: {
         <h2 className={cn("xe:text-[15px] xe:font-semibold", danger && "xe:text-destructive")}>{title}</h2>
         {description ? <p className="xe:text-sm xe:text-muted-foreground">{description}</p> : null}
       </div>
-      {onSubmit ? <form onSubmit={onSubmit} className={panelClass}>{panel}</form> : <div className={panelClass}>{panel}</div>}
+      {onSubmit ? <form method="post" onSubmit={onSubmit} className={panelClass}>{panel}</form> : <div className={panelClass}>{panel}</div>}
     </section>
   );
 }
