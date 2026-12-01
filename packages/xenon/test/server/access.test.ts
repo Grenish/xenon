@@ -117,6 +117,15 @@ describe("row-level access (#19)", () => {
     await xenon.delete({ collection: "posts", id: mine.id, ...as(alice) });
   });
 
+  test("permission is decided before 'not found' (no existence leak to callers without access)", async () => {
+    const { xenon } = setup();
+    await expectError(xenon.update({ collection: "authors", id: "missing", data: { name: "x" }, ...as(null) }), "UNAUTHORIZED");
+    await expectError(xenon.delete({ collection: "authors", id: "missing", ...as(null) }), "UNAUTHORIZED");
+    const scoped = { ...admin, apiKey: { id: "k", name: "k", scopes: { collections: { authors: ["read" as const] } } } };
+    await expectError(xenon.delete({ collection: "authors", id: "missing", ...as(scoped) }), "FORBIDDEN");
+    await expectError(xenon.delete({ collection: "authors", id: "missing", ...as(admin) }), "NOT_FOUND");
+  });
+
   test("access functions receive the id and the current document", async () => {
     const { xenon } = setup();
     const doc = await xenon.create({ collection: "posts", data: { title: "A1", owner: alice.id } });

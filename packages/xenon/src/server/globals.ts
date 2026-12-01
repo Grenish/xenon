@@ -4,14 +4,22 @@ import { SlugConflictError, UpdateConflictError } from "../adapters/types";
 import { mergeUpdate, pruneToFields, withReadDefaults } from "../core/defaults";
 import { XenonError } from "../core/errors";
 import { type AnyGlobal, GLOBALS_COLLECTION, validateGlobalData } from "../core/global";
-import type { AnyCollection, XenonConfig } from "../core/types";
+import type { AnyCollection, AuditSource, XenonConfig, XenonUser } from "../core/types";
 import type { ValidationMode } from "../core/validation";
 import { denied, evaluateAccess } from "./access";
 import { deniedFields, hasFieldAccess, restoreDenied, stripFields } from "./field-access";
+import { resolveCallSource, type TaggedCallContext } from "./events";
 import { applySelect, populateDocs, validatePopulate, validateSelect } from "./populate";
 import type { CallContext, XenonInstance } from "./types";
 
 type AnyDoc = Record<string, unknown>;
+
+export interface GlobalEventMeta {
+  user: XenonUser | null;
+  source: AuditSource;
+  doc: AnyDoc;
+  previousDoc: AnyDoc | null;
+}
 
 export interface GlobalRuntime {
   config: XenonConfig;
@@ -22,7 +30,7 @@ export interface GlobalRuntime {
   /** Throws when denied; returns a row-level filter for populated documents, if any. */
   checkCollectionReadAccess: (collection: AnyCollection, ctx: CallContext, draft: boolean) => Promise<Where | null>;
   toCollectionDoc: (collection: AnyCollection, record: DocumentRecord, draft: boolean) => AnyDoc;
-  notifyGlobal: (slug: string, id: string, op: "update" | "unpublish", draft: boolean) => Promise<void>;
+  notifyGlobal: (slug: string, id: string, op: "update" | "unpublish", draft: boolean, eventMeta?: GlobalEventMeta) => Promise<void>;
   /** `afterRead` hooks + field-level read access for a populated collection document. */
   readCollectionDoc?: (collection: AnyCollection, doc: AnyDoc, ctx: CallContext, draft: boolean) => Promise<AnyDoc>;
 }
@@ -99,7 +107,8 @@ export function createGlobalMethods(
   async function readable(global: AnyGlobal, doc: AnyDoc, ctx: CallContext): Promise<AnyDoc> {
     if (ctx.overrideAccess !== false || !hasFieldAccess(global.fields)) return doc;
     const deniedSet = await deniedFields(global.fields, "read", { user: ctx.user ?? null, id: doc.id as string, doc });
-    return stripFields(global.fields, doc, deniedSet);
+    // A copy: the document may also feed webhooks and the audit log.
+    return deniedSet.size ? stripFields(global.fields, structuredClone(doc), deniedSet) : doc;
   }
 
   /** The merged update with fields the user may not update put back to their stored values. */
@@ -183,8 +192,14 @@ export function createGlobalMethods(
             data: asDraft ? {} : data,
             draftData: asDraft ? data : null,
           });
-          await rt.notifyGlobal(global.slug, created.id, "update", asDraft);
-          return (await readable(global, toGlobalDoc(global, created, asDraft), o)) as never;
+          const doc = toGlobalDoc(global, created, asDraft);
+          await rt.notifyGlobal(global.slug, created.id, "update", asDraft, {
+            user: o.user ?? null,
+            source: resolveCallSource(o as TaggedCallContext),
+            doc,
+            previousDoc: null,
+          });
+          return (await readable(global, doc, o)) as never;
         } catch (err) {
           if (!(err instanceof SlugConflictError)) throw err;
           // Another concurrent first-time write created the singleton row first; re-read and merge into it.
@@ -214,8 +229,14 @@ export function createGlobalMethods(
         throw err;
       }
       if (!record) throw new XenonError("NOT_FOUND", `Global "${global.slug}" not found.`);
-      await rt.notifyGlobal(global.slug, record.id, "update", asDraft);
-      return (await readable(global, toGlobalDoc(global, record, asDraft), o)) as never;
+      const doc = toGlobalDoc(global, record, asDraft);
+      await rt.notifyGlobal(global.slug, record.id, "update", asDraft, {
+        user: o.user ?? null,
+        source: resolveCallSource(o as TaggedCallContext),
+        doc,
+        previousDoc: toGlobalDoc(global, existing, true),
+      });
+      return (await readable(global, doc, o)) as never;
     },
 
     async unpublishGlobal(o) {
@@ -233,8 +254,14 @@ export function createGlobalMethods(
         draftData: existing.draftData ?? existing.data,
       });
       if (!record) throw new XenonError("NOT_FOUND", `Global "${global.slug}" not found.`);
-      await rt.notifyGlobal(global.slug, record.id, "unpublish", false);
-      return (await readable(global, toGlobalDoc(global, record, true), o)) as never;
+      const doc = toGlobalDoc(global, record, true);
+      await rt.notifyGlobal(global.slug, record.id, "unpublish", false, {
+        user: o.user ?? null,
+        source: resolveCallSource(o as TaggedCallContext),
+        doc,
+        previousDoc: toGlobalDoc(global, existing, true),
+      });
+      return (await readable(global, doc, o)) as never;
     },
   };
 }

@@ -211,3 +211,24 @@ describe("admin: API keys, roles and field access (#19)", () => {
     expect(applyFieldAccess(client.fields, { hidden: [], readOnly: [] })).toBe(client.fields);
   });
 });
+
+describe("scoped keys and admin-only routes (#19 × #21)", () => {
+  test("an admin-role key with scopes can't reach webhooks, audit or cron; an unscoped one can", async () => {
+    const s = setup();
+    const { key: scoped } = await s.xenon.createApiKey({ name: "scoped", role: "admin", scopes: { collections: { posts: ["read"] } } });
+    const { key: full } = await s.xenon.createApiKey({ name: "full", role: "admin" });
+    expect((await s.call("GET", "/_audit", { key: scoped })).status).toBe(403);
+    expect((await s.call("GET", "/_webhooks", { key: scoped })).status).toBe(403);
+    expect((await s.call("POST", "/_cron/publish", { key: scoped })).status).toBe(403);
+    expect((await s.call("GET", "/_audit", { key: full })).status).toBe(200);
+    expect((await s.call("GET", "/_webhooks", { key: full })).status).toBe(200);
+  });
+
+  test("the audit log records API-key writes with the key as actor", async () => {
+    const s = setup();
+    const { key, apiKey } = await s.xenon.createApiKey({ name: "importer", role: "editor" });
+    expect((await s.call("POST", "/pages", { key, body: { title: "From key" } })).status).toBe(201);
+    const logs = await s.xenon.findAuditLogs({ collection: "pages" });
+    expect(logs.docs[0]).toMatchObject({ action: "create", source: "api", actor: { id: `apikey:${apiKey.id}`, name: "importer", role: "editor" } });
+  });
+});

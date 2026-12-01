@@ -21,12 +21,15 @@ import { type ClientCollection, type ClientGlobal, toClientCollection, toClientG
 import { type ListFilter, listFiltersToWhere, parseListFilters } from "../ui/shared/list-filters";
 import {
   type AccountSession,
+  type AdminAuditLogPage,
   type AdminDoc,
   type AdminListRow,
   adminRoutes,
   type AdminTeamMember,
   type AdminTheme,
   type AdminUserInfo,
+  type AdminWebhookDeliveryPage,
+  type AdminWebhookEndpoint,
   type DashboardData,
   type SettingsTab,
 } from "../ui/shared/services";
@@ -118,6 +121,9 @@ export type AdminRouteData =
       sessions: AccountSession[];
       /** Settings → API keys (admins only). */
       apiKeys?: ApiKeyInfo[];
+      webhooks?: AdminWebhookEndpoint[];
+      webhookDeliveries?: AdminWebhookDeliveryPage | null;
+      auditLogs?: AdminAuditLogPage | null;
       shell: AdminShellPayload;
     };
 
@@ -458,13 +464,18 @@ export async function loadAdminData(options: LoadAdminDataOptions): Promise<Admi
   if (section === "users" && !slug) return { kind: "redirect", to: adminRoutes.settings(base, "team"), status: 302 };
   if (section === "settings" && !id) {
     const tab = (slug ?? "profile") as SettingsTab;
-    if (!["profile", "appearance", "team", "api-keys"].includes(tab)) return { kind: "not-found", shell };
-    if ((tab === "team" || tab === "api-keys") && user.role !== "admin") return { kind: "redirect", to: adminRoutes.settings(base), status: 302 };
+    if (!["profile", "appearance", "team", "api-keys", "webhooks", "audit"].includes(tab)) return { kind: "not-found", shell };
+    if ((tab === "team" || tab === "api-keys" || tab === "webhooks" || tab === "audit") && String(user.role) !== "admin") {
+      return { kind: "redirect", to: adminRoutes.settings(base), status: 302 };
+    }
     if (tab === "api-keys" && !xenon.supportsApiKeys) return { kind: "not-found", shell };
-    const [users, sessions, apiKeys] = await Promise.all([
+    const [users, sessions, apiKeys, webhooks, webhookDeliveries, auditLogs] = await Promise.all([
       tab === "team" ? dispatchAdminAction(config, { type: "users.list" }, headers, { xenon }) : null,
       tab === "profile" ? dispatchAdminAction(config, { type: "account.sessions" }, headers, { xenon }) : null,
       tab === "api-keys" ? dispatchAdminAction(config, { type: "apiKeys.list" }, headers, { xenon }) : null,
+      tab === "webhooks" ? dispatchAdminAction(config, { type: "webhooks.list" }, headers, { xenon }) : null,
+      tab === "webhooks" ? dispatchAdminAction(config, { type: "webhooks.deliveries", page: 1, limit: 20 }, headers, { xenon }) : null,
+      tab === "audit" ? dispatchAdminAction(config, { type: "audit.list", page: 1, limit: 25 }, headers, { xenon }) : null,
     ]);
     return {
       kind: "settings",
@@ -472,6 +483,15 @@ export async function loadAdminData(options: LoadAdminDataOptions): Promise<Admi
       users: users?.ok ? (users.data as AdminTeamMember[]) : [],
       sessions: sessions?.ok ? (sessions.data as AccountSession[]) : [],
       ...(tab === "api-keys" ? { apiKeys: apiKeys?.ok ? (apiKeys.data as ApiKeyInfo[]) : [] } : {}),
+      ...(tab === "webhooks"
+        ? {
+            webhooks: webhooks?.ok ? (webhooks.data as AdminWebhookEndpoint[]) : [],
+            webhookDeliveries: webhookDeliveries?.ok ? (webhookDeliveries.data as AdminWebhookDeliveryPage) : null,
+          }
+        : {}),
+      ...(tab === "audit"
+        ? { auditLogs: auditLogs?.ok ? (auditLogs.data as AdminAuditLogPage) : null }
+        : {}),
       shell,
     };
   }

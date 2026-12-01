@@ -1,9 +1,11 @@
+import { BIND_PRESENCE_DB, type PostgresPresenceStore } from "../adapters/postgres/presence";
 import { resolveSecret } from "../auth";
 import { isXenonError, XenonError } from "../core/errors";
 import { getGlobal, GLOBALS_COLLECTION } from "../core/global";
 import type { XenonConfig } from "../core/types";
 import { evaluateAccess } from "../server/access";
 import { hasFieldAccess } from "../server/field-access";
+import { CALL_SOURCE } from "../server/events";
 import { populatesRestrictedCollection } from "../server/populate";
 import { defaultPresenceStore, verifyPresenceToken } from "../server/presence";
 import {
@@ -31,6 +33,7 @@ import {
   PRIVATE_NO_STORE,
 } from "./cache";
 import { handleCronRoute, handleEditorialRoute, isEditorialRoute, parsePermanentParam, parseTrashParam } from "./editorial";
+import { handleAuditRoutes, handleWebhookRoutes } from "./platform";
 import { parseDraft, parseQuery, parseReadQuery } from "./query";
 
 export interface CreateHandlerOptions<Cfg extends XenonConfig = XenonConfig> {
@@ -219,6 +222,7 @@ async function handlePresence(request: Request, config: XenonConfig): Promise<Re
   const tab = shortString(input.tab, 64);
   if (!tab) throw new XenonError("BAD_REQUEST", "Invalid presence payload.");
   const store = config.presence || defaultPresenceStore();
+  (store as PostgresPresenceStore)[BIND_PRESENCE_DB]?.(config.db);
   if (input.leave === true) {
     await store.leave(user.id, tab);
     return new Response(null, { status: 204, headers: PRESENCE_HEADERS });
@@ -534,7 +538,7 @@ export async function handleApiSegments(
       if (!isRead && user && !/^Bearer\s+.+$/i.test(request.headers.get("authorization") ?? "")) {
         requireTrustedOrigin(request, config);
       }
-      const shared = { slug: globalSlug!, user, overrideAccess: false };
+      const shared = { slug: globalSlug!, user, overrideAccess: false, [CALL_SOURCE]: "api" as const };
       const params = new URL(request.url).searchParams;
       switch (request.method) {
         case "GET":
@@ -577,6 +581,14 @@ export async function handleApiSegments(
       noStoreOnError = true;
       return await handleCronRoute(request, segments, config, xenon, () => requireTrustedOrigin(request, config));
     }
+    if (slug === "_webhooks") {
+      noStoreOnError = true;
+      return await handleWebhookRoutes(request, segments, xenon, () => requireTrustedOrigin(request, config));
+    }
+    if (slug === "_audit") {
+      noStoreOnError = true;
+      return await handleAuditRoutes(request, segments, xenon);
+    }
     if (slug && id && isEditorialRoute(segments) && xenon.getCollection(slug)) {
       noStoreOnError = true;
       const user = await xenon.getUser(request.headers);
@@ -602,7 +614,7 @@ export async function handleApiSegments(
     if (!isRead && user && !/^Bearer\s+.+$/i.test(request.headers.get("authorization") ?? "")) {
       requireTrustedOrigin(request, config);
     }
-    const shared = { collection: slug!, user, overrideAccess: false };
+    const shared = { collection: slug!, user, overrideAccess: false, [CALL_SOURCE]: "api" as const };
     const params = new URL(request.url).searchParams;
     const maxFileSize = typeof collection.upload === "object" ? collection.upload.maxFileSize : undefined;
     switch (request.method) {

@@ -32,6 +32,12 @@ const DEFAULT_ROLES: RoleOption[] = [
   { id: "editor", label: "Editor", description: "Works on content." },
 ];
 
+/** The display label of a role (`auth.roles` label, or the role name). */
+export function useRoleLabel(): (role: string) => string {
+  const { roles } = useAdminRuntime();
+  return (role) => roles.find((r) => r.id === role)?.label ?? role;
+}
+
 const RuntimeContext = createContext<RuntimeValue | null>(null);
 
 export function useAdminRuntime(): RuntimeValue {

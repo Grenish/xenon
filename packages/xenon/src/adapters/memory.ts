@@ -1,5 +1,6 @@
 import { getSchema } from "better-auth/db";
 import { compareStrings, compareValues, getPathValue, matchesWhere as matches, valueFor } from "./match";
+import { createMemoryPlatformMethods } from "./memory-platform";
 import { fallbackSearchText, scoreMemorySearch } from "./search";
 import { SlugConflictError, UniqueConflictError, UpdateConflictError } from "./types";
 import type { ApiKeyRecord, DatabaseAdapter, DatabaseInitOptions, DocumentRecord, FieldIndexSpec, VersionRecord } from "./types";
@@ -277,5 +278,6 @@ export function memoryAdapter(): DatabaseAdapter {
       const { memoryAdapter: betterAuthMemoryAdapter } = await import("better-auth/adapters/memory");
       return betterAuthMemoryAdapter(authRows);
     },
+    ...createMemoryPlatformMethods(),
   };
 }

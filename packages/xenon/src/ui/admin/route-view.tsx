@@ -90,6 +90,16 @@ export function AdminRouteView({ data }: { data: AdminViewData }): ReactNode {
     case "global-edit":
       return <GlobalView key={data.global.slug} global={data.global} doc={data.doc} access={data.fieldAccess} />;
     case "settings":
-      return <SettingsView tab={data.tab} users={data.users} sessions={data.sessions} apiKeys={data.apiKeys} />;
+      return (
+        <SettingsView
+          tab={data.tab}
+          users={data.users}
+          sessions={data.sessions}
+          apiKeys={data.apiKeys}
+          webhooks={data.webhooks}
+          webhookDeliveries={data.webhookDeliveries}
+          auditLogs={data.auditLogs}
+        />
+      );
   }
 }

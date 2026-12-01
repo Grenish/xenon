@@ -2,6 +2,20 @@
  * Local API surface (CONTRACTS §3). The REST handler and the admin UI build on this interface only.
  */
 import type { PaginatedResult, StoredFile, VersionAuthor, VersionKind, Where } from "../adapters/types";
+import type { AuditLogEntry } from "./audit";
+import type {
+  CreatedWebhook,
+  CreateWebhookOptions,
+  DeliverWebhooksOptions,
+  DeliverWebhooksResult,
+  FindAuditLogsOptions,
+  FindWebhookDeliveriesOptions,
+  PruneAuditLogsOptions,
+  PruneWebhookDeliveriesOptions,
+  UpdateWebhookOptions,
+  WebhookDelivery,
+  WebhookEndpoint,
+} from "./webhooks";
 import type {
   AnyGlobal,
   GlobalBySlug,
@@ -509,4 +523,47 @@ export interface XenonInstance<Cfg extends XenonConfig = XenonConfig> {
    * and create (or replace, when `id` is bound) the document record. Deletes the object immediately on any failure.
    */
   completeUpload<S extends Slug<Cfg>>(options: CompleteUploadOptions<Cfg, S>): Promise<DocOf<Cfg, S>>;
+
+  /* -------------------- Webhooks & audit log (#21) -------------------- */
+
+  /** Query editorial audit log entries (newest first). Admin-only when `overrideAccess: false`. */
+  findAuditLogs(options?: FindAuditLogsOptions): Promise<PaginatedResult<AuditLogEntry>>;
+  /** Prune audit log entries older than `before` or `auditLog.retentionDays`. Returns count deleted. */
+  pruneAuditLogs(options?: PruneAuditLogsOptions): Promise<number>;
+
+  /** List all webhook endpoints (code-defined + DB-managed, secrets never returned). Admin-only when `overrideAccess: false`. */
+  listWebhooks(options?: CallContext): Promise<WebhookEndpoint[]>;
+  /** Create a DB-managed webhook endpoint; returns the raw signing `secret` once. */
+  createWebhook(options: CreateWebhookOptions): Promise<CreatedWebhook>;
+  /** Update a DB-managed webhook endpoint (code-defined endpoints are read-only). */
+  updateWebhook(options: UpdateWebhookOptions): Promise<WebhookEndpoint>;
+  /** Delete a DB-managed webhook endpoint. */
+  deleteWebhook(options: CallContext & { id: string }): Promise<{ id: string }>;
+  /** Rotate a DB-managed webhook's signing secret; returns the new raw `secret` once. */
+  rotateWebhookSecret(options: CallContext & { id: string; secret?: string }): Promise<CreatedWebhook>;
+  /** Query webhook delivery log rows (newest first). */
+  findWebhookDeliveries(options?: FindWebhookDeliveriesOptions): Promise<PaginatedResult<WebhookDelivery>>;
+  /** Immediately re-attempt a persisted webhook delivery (failed, pending, or delivered). */
+  retryWebhookDelivery(options: CallContext & { id: string }): Promise<WebhookDelivery>;
+  /** Send a signed `webhook.test` ping to a webhook endpoint and record it in the delivery log. */
+  testWebhook(options: CallContext & { id: string }): Promise<WebhookDelivery>;
+  /** Deliver due pending webhooks (called by `{api}/_cron/webhooks` or `{api}/_cron`). */
+  deliverWebhooks(options?: DeliverWebhooksOptions): Promise<DeliverWebhooksResult>;
+  /** Prune finished/failed delivery rows older than `before` or `webhooks.retentionDays`. */
+  pruneWebhookDeliveries(options?: PruneWebhookDeliveriesOptions): Promise<number>;
 }
+
+export type {
+  AuditLogEntry,
+  CreatedWebhook,
+  CreateWebhookOptions,
+  DeliverWebhooksOptions,
+  DeliverWebhooksResult,
+  FindAuditLogsOptions,
+  FindWebhookDeliveriesOptions,
+  PruneAuditLogsOptions,
+  PruneWebhookDeliveriesOptions,
+  UpdateWebhookOptions,
+  WebhookDelivery,
+  WebhookEndpoint,
+};

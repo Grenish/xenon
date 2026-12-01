@@ -241,7 +241,7 @@ export function ApiKeysView({ keys }: { keys: ApiKeyInfo[] }) {
                 </div>
               </Field>
               {limited ? (
-                <div className="xe:overflow-x-auto xe:rounded-lg xe:border xe:border-border">
+                <div className="xe:shrink-0 xe:overflow-x-auto xe:rounded-lg xe:border xe:border-border">
                   <table className="xe:w-full xe:text-sm">
                     <thead>
                       <tr className="xe:border-b xe:border-border xe:text-xs xe:text-muted-foreground">

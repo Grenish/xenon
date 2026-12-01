@@ -1,9 +1,10 @@
 import { isXenonError, XenonError } from "../core/errors";
 import { getGlobal } from "../core/global";
 import { isKnownRole } from "../core/roles";
-import type { AnyCollection, ApiKeyScopes, XenonConfig, XenonRole, XenonUser } from "../core/types";
+import type { AnyCollection, ApiKeyScopes, AuditAction, WebhookDeliveryStatus, WebhookEvent, XenonConfig, XenonRole, XenonUser } from "../core/types";
 import { type DocumentRecord, SlugConflictError, type Where } from "../adapters/types";
 import { resolveSecret, toRole } from "../auth";
+import { CALL_SOURCE } from "../server/events";
 import { findGlobalRecord } from "../server/globals";
 import { signPresenceToken } from "../server/presence";
 import { createPreviewSession } from "../server/preview";
@@ -52,7 +53,16 @@ export type AdminActionInput =
   | { type: "account.revokeSession"; sessionId: string }
   | { type: "account.revokeOtherSessions" }
   | { type: "presence.token" }
-  | { type: "preview.url"; kind: "collection" | "global"; slug: string; id?: string; data?: Record<string, unknown>; docSlug?: string | null };
+  | { type: "preview.url"; kind: "collection" | "global"; slug: string; id?: string; data?: Record<string, unknown>; docSlug?: string | null }
+  | { type: "webhooks.list" }
+  | { type: "webhooks.create"; name: string; url: string; secret?: string; events: WebhookEvent[]; collections?: string[] | null; headers?: Record<string, string> | null; enabled?: boolean }
+  | { type: "webhooks.update"; id: string; name?: string; url?: string; events?: WebhookEvent[]; collections?: string[] | null; headers?: Record<string, string> | null; enabled?: boolean }
+  | { type: "webhooks.delete"; id: string }
+  | { type: "webhooks.rotateSecret"; id: string; secret?: string }
+  | { type: "webhooks.test"; id: string }
+  | { type: "webhooks.deliveries"; endpointId?: string; status?: WebhookDeliveryStatus; event?: WebhookEvent; page?: number; limit?: number }
+  | { type: "webhooks.retryDelivery"; deliveryId: string }
+  | { type: "audit.list"; collection?: string; documentId?: string; actorId?: string; action?: AuditAction; page?: number; limit?: number };
 
 export type AdminActionResult = ActionResult<unknown>;
 
@@ -426,10 +436,14 @@ export async function dispatchAdminActionWithHeaders(
     if (options.allowApiKey === false && user.id.startsWith("apikey:")) {
       throw new XenonError("FORBIDDEN", "Admin actions require a signed-in user session.");
     }
-    const ctx = { user, overrideAccess: false } as const;
-    const requireAdmin = (what = "users") => {
-      if (user.role !== "admin") throw new XenonError("FORBIDDEN", `Only admins can manage ${what}.`);
-      // A key never manages the team or other keys (no privilege persistence through a leaked key).
+    const ctx = { user, overrideAccess: false, [CALL_SOURCE]: "admin" as const } as const;
+    const requireAdmin = (message = "Only admins can manage users.") => {
+      if (String(user.role) !== "admin") throw new XenonError("FORBIDDEN", message);
+      if (user.apiKey?.scopes) throw new XenonError("FORBIDDEN", "This API key is scoped to content and can't use admin actions.");
+    };
+    /** Admin, signed in with a session: a key never manages the team or other keys (no privilege persistence through a leaked key). */
+    const requireAdminSession = (what: string) => {
+      requireAdmin(`Only admins can manage ${what}.`);
       if (user.apiKey) throw new XenonError("FORBIDDEN", `Managing ${what} requires a signed-in user session.`);
     };
     const collectionOf = (slug: string) => {
@@ -631,7 +645,7 @@ export async function dispatchAdminActionWithHeaders(
       }
 
       case "users.list": {
-        requireAdmin();
+        requireAdminSession("users");
         const users = await listAllUsers(
           api.listUsers! as Parameters<typeof listAllUsers>[0],
           headers,
@@ -643,7 +657,7 @@ export async function dispatchAdminActionWithHeaders(
       }
 
       case "users.create": {
-        requireAdmin();
+        requireAdminSession("users");
         await api.createUser!({
           body: {
             name: requireString(input.name, "name"),
@@ -657,14 +671,14 @@ export async function dispatchAdminActionWithHeaders(
       }
 
       case "users.setRole": {
-        requireAdmin();
+        requireAdminSession("users");
         if (input.userId === user.id) throw new XenonError("BAD_REQUEST", "You can't change your own role.");
         await api.setRole!({ body: { userId: input.userId, role: requireRole(config, input.role) as "admin" }, headers });
         return { result: ok(null), headers: responseHeaders };
       }
 
       case "users.setPassword": {
-        requireAdmin();
+        requireAdminSession("users");
         await api.setUserPassword!({
           body: { userId: input.userId, newPassword: requireString(input.password, "password", 8) },
           headers,
@@ -673,19 +687,19 @@ export async function dispatchAdminActionWithHeaders(
       }
 
       case "users.remove": {
-        requireAdmin();
+        requireAdminSession("users");
         if (input.userId === user.id) throw new XenonError("BAD_REQUEST", "You can't remove your own account.");
         await api.removeUser!({ body: { userId: input.userId }, headers });
         return { result: ok(null), headers: responseHeaders };
       }
 
       case "apiKeys.list": {
-        requireAdmin("API keys");
+        requireAdminSession("API keys");
         return { result: ok(await xenon.listApiKeys()), headers: responseHeaders };
       }
 
       case "apiKeys.create": {
-        requireAdmin("API keys");
+        requireAdminSession("API keys");
         const created = await xenon.createApiKey({
           name: requireString(input.name, "name"),
           role: requireRole(config, input.role),
@@ -697,12 +711,12 @@ export async function dispatchAdminActionWithHeaders(
       }
 
       case "apiKeys.revoke": {
-        requireAdmin("API keys");
+        requireAdminSession("API keys");
         return { result: ok(await xenon.revokeApiKey(requireString(input.id, "id"))), headers: responseHeaders };
       }
 
       case "apiKeys.delete": {
-        requireAdmin("API keys");
+        requireAdminSession("API keys");
         await xenon.deleteApiKey(requireString(input.id, "id"));
         return { result: ok(null), headers: responseHeaders };
       }
@@ -752,6 +766,114 @@ export async function dispatchAdminActionWithHeaders(
       case "account.revokeOtherSessions": {
         await callAuth(api.revokeOtherSessions!, { headers });
         return { result: ok(null), headers: responseHeaders };
+      }
+
+      case "webhooks.list": {
+        requireAdmin("Only admins can manage webhooks.");
+        return { result: ok(await xenon.listWebhooks(ctx)), headers: responseHeaders };
+      }
+
+      case "webhooks.create": {
+        requireAdmin("Only admins can manage webhooks.");
+        return {
+          result: ok(
+            await xenon.createWebhook({
+              ...ctx,
+              name: input.name,
+              url: input.url,
+              secret: input.secret,
+              events: input.events,
+              collections: input.collections,
+              headers: input.headers,
+              enabled: input.enabled,
+            }),
+          ),
+          headers: responseHeaders,
+        };
+      }
+
+      case "webhooks.update": {
+        requireAdmin("Only admins can manage webhooks.");
+        return {
+          result: ok(
+            await xenon.updateWebhook({
+              ...ctx,
+              id: input.id,
+              name: input.name,
+              url: input.url,
+              events: input.events,
+              collections: input.collections,
+              headers: input.headers,
+              enabled: input.enabled,
+            }),
+          ),
+          headers: responseHeaders,
+        };
+      }
+
+      case "webhooks.delete": {
+        requireAdmin("Only admins can manage webhooks.");
+        return { result: ok(await xenon.deleteWebhook({ ...ctx, id: input.id })), headers: responseHeaders };
+      }
+
+      case "webhooks.rotateSecret": {
+        requireAdmin("Only admins can manage webhooks.");
+        return {
+          result: ok(await xenon.rotateWebhookSecret({ ...ctx, id: input.id, secret: input.secret })),
+          headers: responseHeaders,
+        };
+      }
+
+      case "webhooks.test": {
+        requireAdmin("Only admins can manage webhooks.");
+        return { result: ok(await xenon.testWebhook({ ...ctx, id: input.id })), headers: responseHeaders };
+      }
+
+      case "webhooks.deliveries": {
+        requireAdmin("Only admins can view webhook deliveries.");
+        const page = typeof input.page === "number" && Number.isInteger(input.page) && input.page > 0 ? input.page : 1;
+        const limit = typeof input.limit === "number" && Number.isInteger(input.limit) && input.limit > 0 ? input.limit : 20;
+        return {
+          result: ok(
+            await xenon.findWebhookDeliveries({
+              ...ctx,
+              endpointId: input.endpointId || undefined,
+              status: input.status || undefined,
+              event: input.event || undefined,
+              page,
+              limit,
+            }),
+          ),
+          headers: responseHeaders,
+        };
+      }
+
+      case "webhooks.retryDelivery": {
+        requireAdmin("Only admins can retry webhook deliveries.");
+        return {
+          result: ok(await xenon.retryWebhookDelivery({ ...ctx, id: input.deliveryId })),
+          headers: responseHeaders,
+        };
+      }
+
+      case "audit.list": {
+        requireAdmin("Only admins can view the audit log.");
+        const page = typeof input.page === "number" && Number.isInteger(input.page) && input.page > 0 ? input.page : 1;
+        const limit = typeof input.limit === "number" && Number.isInteger(input.limit) && input.limit > 0 ? input.limit : 25;
+        return {
+          result: ok(
+            await xenon.findAuditLogs({
+              ...ctx,
+              collection: input.collection || undefined,
+              documentId: input.documentId || undefined,
+              actorId: input.actorId || undefined,
+              action: input.action || undefined,
+              page,
+              limit,
+            }),
+          ),
+          headers: responseHeaders,
+        };
       }
 
       default:
