@@ -8,7 +8,8 @@ import { AdminProvider } from "../shared/admin-context";
 import type { ClientCollection, ClientGlobal } from "../shared/client-config";
 import { type AdminRouter, AdminRouterProvider } from "../shared/router";
 import type { AdminUserInfo } from "../shared/services";
-import { type AdminAction, AdminRuntimeProvider, useServices } from "./runtime";
+import { type AdminAction, AdminRuntimeProvider, useServices, type AdminAuthFeatures } from "./runtime";
+import { TwoFactorReminder } from "./two-factor";
 import { acquireColorScheme, type AdminTheme, applyColorScheme, useAdminTheme, useSystemDark } from "./theme-store";
 import { PresenceHeartbeat } from "./presence";
 import { AdminShell } from "./shell";
@@ -32,12 +33,14 @@ export interface AdminRootProps {
   roles?: RoleOption[];
   /** `true` when API keys can be managed (shell `apiKeys`). */
   apiKeys?: boolean;
+  /** Auth features (shell `auth`). */
+  auth?: AdminAuthFeatures;
   children: ReactNode;
 }
 
 const EMPTY_GLOBALS: ClientGlobal[] = [];
 
-function SignedIn({ basePath, apiPath, collections, globals, user, presenceToken, children }: Omit<AdminRootProps, "theme" | "action" | "router" | "user" | "presignedUploads" | "roles" | "apiKeys"> & { user: AdminUserInfo }) {
+function SignedIn({ basePath, apiPath, collections, globals, user, presenceToken, children }: Omit<AdminRootProps, "theme" | "action" | "router" | "user" | "presignedUploads" | "roles" | "apiKeys" | "auth"> & { user: AdminUserInfo }) {
   const services = useServices();
   const safeGlobals = globals ?? EMPTY_GLOBALS;
   const value = useMemo(
@@ -47,13 +50,14 @@ function SignedIn({ basePath, apiPath, collections, globals, user, presenceToken
   return (
     <AdminProvider value={value}>
       <PresenceHeartbeat token={presenceToken ?? null} />
+      <TwoFactorReminder />
       <AdminShell>{children}</AdminShell>
     </AdminProvider>
   );
 }
 
 /** Root of the admin: scoped `.xenon-admin` element, theme, portals, toasts and runtime services. */
-export function AdminRoot({ theme, basePath, apiPath, action, router, collections, globals, user, presenceToken, presignedUploads, roles, apiKeys, children }: AdminRootProps) {
+export function AdminRoot({ theme, basePath, apiPath, action, router, collections, globals, user, presenceToken, presignedUploads, roles, apiKeys, auth, children }: AdminRootProps) {
   const rootRef = useRef<HTMLDivElement | null>(null);
   const [portal, setPortal] = useState<HTMLElement | null>(null);
   const current = useAdminTheme(theme);
@@ -70,7 +74,7 @@ export function AdminRoot({ theme, basePath, apiPath, action, router, collection
   }, [dark]);
 
   const runtime = (
-    <AdminRuntimeProvider basePath={basePath} apiPath={apiPath} action={action} theme={theme} presignedUploads={presignedUploads} roles={roles} apiKeys={apiKeys}>
+    <AdminRuntimeProvider basePath={basePath} apiPath={apiPath} action={action} theme={theme} presignedUploads={presignedUploads} roles={roles} apiKeys={apiKeys} auth={auth}>
       {user ? (
         <SignedIn basePath={basePath} apiPath={apiPath} collections={collections} globals={globals} user={user} presenceToken={presenceToken}>
           {children}

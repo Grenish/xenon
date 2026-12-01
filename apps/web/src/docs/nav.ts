@@ -32,6 +32,7 @@ export const nav: NavSection[] = [
     pages: [
       { title: "Mounting the admin", slug: ["admin", "setup"] },
       { title: "Users and roles", slug: ["admin", "editors"] },
+      { title: "Sign-in and security", slug: ["admin", "sign-in"] },
       { title: "Presence and soft locks", slug: ["admin", "presence"] },
     ],
   },

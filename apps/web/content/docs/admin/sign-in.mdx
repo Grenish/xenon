@@ -1,0 +1,128 @@
+---
+title: Sign-in and security
+description: Email for password resets and invites, sign-in with GitHub, Google or OpenID Connect, and two-factor authentication.
+---
+
+Xenon's admin sign-in runs on [BetterAuth](https://www.better-auth.com). Public sign-up stays closed. People join the team when an admin adds or invites them, or through a sign-in provider you allow.
+
+## Email
+
+Password resets and team invites need a way to send email. Pass a mailer in `auth.mailer`:
+
+```ts title="src/xenon.config.ts"
+import { defineConfig } from "xenon-cms";
+import { resendMailer } from "xenon-cms/server";
+
+export default defineConfig({
+  collections: [],
+  auth: {
+    mailer: resendMailer({ apiKey: process.env.RESEND_API_KEY!, from: "Acme CMS <cms@acme.com>" }),
+  },
+});
+```
+
+`resendMailer` calls Resend's HTTP API with `fetch`, so it works on every runtime, Cloudflare Workers included. For SMTP, hand `smtpMailer` any nodemailer-style transport:
+
+```ts
+import nodemailer from "nodemailer";
+import { smtpMailer } from "xenon-cms/server";
+
+mailer: smtpMailer(nodemailer.createTransport(process.env.SMTP_URL), { from: "cms@acme.com" }),
+```
+
+Any object with `send(email)` works too. Xenon renders the subject, HTML and text; `email.kind` is `"password-reset"` or `"invite"`, and `email.url` is the link.
+
+**Without a mailer**, "Forgot password?" and email invites are hidden in production, and admins set passwords themselves. In development, emails are printed to the server log instead, so you can try every flow locally.
+
+Links in emails use `auth.baseURL` (or the `XENON_URL` environment variable), falling back to the URL of the request that triggered them. Set it in production.
+
+## Password reset
+
+With a mailer, the sign-in screen shows **Forgot password?**. The reset link works for one hour and only once. Choosing a new password signs the person in and signs out their other sessions.
+
+## Invites
+
+With a mailer, **Settings → Team → Add member** sends an invite instead of asking you for a password:
+
+1. Enter a name, email and role (custom roles included).
+2. They get an email with a link to choose their password. The link works for 7 days.
+3. Until they accept, the Team list marks them **Invite pending**, and **Resend invite** sends a fresh link.
+
+**Set a temporary password instead** in the same dialog keeps the old way of adding someone.
+
+## Sign-in providers
+
+Let people sign in with GitHub, Google, or any OpenID Connect provider (Okta, Auth0, Microsoft Entra ID, Keycloak…):
+
+```ts
+auth: {
+  providers: {
+    github: { clientId: process.env.GITHUB_CLIENT_ID!, clientSecret: process.env.GITHUB_CLIENT_SECRET! },
+    google: { clientId: process.env.GOOGLE_CLIENT_ID!, clientSecret: process.env.GOOGLE_CLIENT_SECRET! },
+    oidc: [
+      {
+        id: "okta",
+        name: "Okta",
+        discoveryUrl: "https://acme.okta.com/.well-known/openid-configuration",
+        clientId: process.env.OKTA_CLIENT_ID!,
+        clientSecret: process.env.OKTA_CLIENT_SECRET!,
+      },
+    ],
+  },
+}
+```
+
+Register these callback URLs with each provider (with your API path, `/api/xenon` by default):
+
+| Provider | Callback URL |
+| --- | --- |
+| GitHub | `https://example.com/api/xenon/auth/callback/github` |
+| Google | `https://example.com/api/xenon/auth/callback/google` |
+| OpenID Connect | `https://example.com/api/xenon/auth/oauth2/callback/<id>` |
+
+The sign-in screen shows a button for each provider.
+
+### Who can sign in
+
+By default, providers only sign in **existing team members**. The first time, their provider account is linked to their Xenon account by email, as long as the provider has verified that email. Anyone else is turned away with "Ask an admin to add you to the team first."
+
+To let a whole company join without invites, allow its email domains:
+
+```ts
+auth: {
+  providers: { google: { clientId: "…", clientSecret: "…" } },
+  autoProvision: { domains: ["acme.com"], role: "editor" },
+}
+```
+
+Anyone whose provider-verified email is on one of those domains gets an account with that role the first time they sign in.
+
+## Two-factor authentication
+
+Every user can turn on two-factor authentication in **Settings → Profile & security**. Setup takes four steps:
+
+1. Confirm the password.
+2. Scan the QR code with an authenticator app (1Password, Google Authenticator, Authy…).
+3. Enter a code.
+4. Save the backup codes.
+
+After that, signing in with a password asks for a 6-digit code. A backup code works once when the phone isn't at hand, and **Trust this device** skips the code for 30 days on that browser.
+
+Two-factor authentication is never forced. People who haven't turned it on get a reminder after signing in. **Later** hides it for `remindEveryDays` (default 7):
+
+```ts
+auth: {
+  twoFactor: { issuer: "Acme CMS", remindEveryDays: 14 }, // `remindEveryDays: false` stops the reminders
+}
+```
+
+`twoFactor: false` turns the feature off. If someone loses both their phone and their backup codes, an admin can use **Reset two-factor** in the Team list. Sign-in providers handle their own second factor.
+
+## Next steps
+
+<Cards>
+
+  <Card href="/docs/admin/editors" title="Users, roles and API keys" />
+  <Card href="/docs/concepts/access" title="Access control" />
+
+</Cards>

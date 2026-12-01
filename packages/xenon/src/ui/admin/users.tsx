@@ -1,5 +1,5 @@
 "use client";
-import { RiDeleteBinLine, RiKeyLine, RiMoreLine, RiUserAddLine } from "@remixicon/react";
+import { RiDeleteBinLine, RiKeyLine, RiMailSendLine, RiMoreLine, RiShieldKeyholeLine, RiUserAddLine } from "@remixicon/react";
 import { type FormEvent, useState } from "react";
 import { toast } from "sonner";
 import {
@@ -46,7 +46,9 @@ function withArticle(label: string): string {
 
 export function UsersView({ users }: { users: TeamMember[] }) {
   const { user: me } = useAdmin();
-  const { run, roles } = useAdminRuntime();
+  const { run, roles, auth } = useAdminRuntime();
+  // With a mailer, new members get an email invite and choose their own password.
+  const [byEmail, setByEmail] = useState(auth.email);
   const roleLabel = (id: string) => roles.find((r) => r.id === id)?.label ?? id;
   // Editor first in the invite dialog (the usual choice), admin last.
   const inviteRoles = [...roles.filter((r) => r.id !== "admin"), ...roles.filter((r) => r.id === "admin")];
@@ -55,19 +57,35 @@ export function UsersView({ users }: { users: TeamMember[] }) {
   const [role, setRole] = useState<Role>("editor");
   const [passwordFor, setPasswordFor] = useState<TeamMember | null>(null);
   const [removing, setRemoving] = useState<TeamMember | null>(null);
+  const [resettingTwoFactor, setResettingTwoFactor] = useState<TeamMember | null>(null);
 
   async function create(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const form = new FormData(e.currentTarget);
     setPending(true);
-    const res = await run(
-      { type: "users.create", name: String(form.get("name")), email: String(form.get("email")), password: String(form.get("password")), role },
-      { refresh: true },
-    );
+    const name = String(form.get("name"));
+    const email = String(form.get("email"));
+    const res = byEmail
+      ? await run({ type: "users.invite", name, email, role }, { refresh: true })
+      : await run({ type: "users.create", name, email, password: String(form.get("password")), role }, { refresh: true });
     setPending(false);
     if (!res.ok) return void toast.error(res.error.message);
-    toast.success("Team member added. Share their password with them securely.");
+    toast.success(byEmail ? `Invite sent to ${email}.` : "Team member added. Share their password with them securely.");
     setInviteOpen(false);
+  }
+
+  async function resendInvite(u: TeamMember) {
+    const res = await run({ type: "users.resendInvite", userId: u.id }, { refresh: true });
+    if (res.ok) toast.success(`New invite sent to ${u.email}.`);
+    else toast.error(res.error.message);
+  }
+
+  async function resetTwoFactor() {
+    if (!resettingTwoFactor) return;
+    const res = await run({ type: "users.resetTwoFactor", userId: resettingTwoFactor.id }, { refresh: true });
+    if (res.ok) toast.success(`Two-factor authentication is off for ${resettingTwoFactor.name || resettingTwoFactor.email}.`);
+    else toast.error(res.error.message);
+    setResettingTwoFactor(null);
   }
 
   async function changeRole(u: TeamMember, next: Role) {
@@ -121,9 +139,11 @@ export function UsersView({ users }: { users: TeamMember[] }) {
                 {u.name || u.email} {u.id === me.id && <span className="xe:text-sm xe:font-normal xe:text-muted-foreground">(you)</span>}
               </p>
               <p className="xe:truncate xe:text-sm xe:text-muted-foreground">
-                {u.email} · joined {timeAgo(u.createdAt)}
+                {u.email} · {u.invited ? `invited ${timeAgo(u.createdAt)}` : `joined ${timeAgo(u.createdAt)}`}
               </p>
             </div>
+            {u.invited ? <Badge variant="outline">Invite pending</Badge> : null}
+            {u.twoFactorEnabled ? <Badge variant="outline" title="Two-factor authentication is on">2FA</Badge> : null}
             <Badge variant={u.role === "admin" ? "outline" : "secondary"}>{roleLabel(u.role)}</Badge>
             {u.id !== me.id && (
               <DropdownMenu>
@@ -140,9 +160,19 @@ export function UsersView({ users }: { users: TeamMember[] }) {
                     </DropdownMenuRadioGroup>
                   </DropdownMenuGroup>
                   <DropdownMenuSeparator />
+                  {u.invited && auth.email ? (
+                    <DropdownMenuItem onClick={() => void resendInvite(u)}>
+                      <RiMailSendLine /> Resend invite
+                    </DropdownMenuItem>
+                  ) : null}
                   <DropdownMenuItem onClick={() => setPasswordFor(u)}>
                     <RiKeyLine /> Set new password
                   </DropdownMenuItem>
+                  {u.twoFactorEnabled ? (
+                    <DropdownMenuItem onClick={() => setResettingTwoFactor(u)}>
+                      <RiShieldKeyholeLine /> Reset two-factor
+                    </DropdownMenuItem>
+                  ) : null}
                   <DropdownMenuItem variant="destructive" onClick={() => setRemoving(u)}>
                     <RiDeleteBinLine /> Remove from team
                   </DropdownMenuItem>
@@ -157,8 +187,10 @@ export function UsersView({ users }: { users: TeamMember[] }) {
         <DialogContent className="xe:sm:max-w-md">
           <form method="post" onSubmit={create}>
             <DialogHeader>
-              <DialogTitle>Add a team member</DialogTitle>
-              <DialogDescription>They can sign in right away with the email and password you set.</DialogDescription>
+              <DialogTitle>{byEmail ? "Invite a team member" : "Add a team member"}</DialogTitle>
+              <DialogDescription>
+                {byEmail ? "They'll get an email with a link to choose their password. It works for 7 days." : "They can sign in right away with the email and password you set."}
+              </DialogDescription>
             </DialogHeader>
             <FieldGroup className="xe:py-5">
               <Field>
@@ -169,11 +201,13 @@ export function UsersView({ users }: { users: TeamMember[] }) {
                 <FieldLabel htmlFor="xe-u-email">Email</FieldLabel>
                 <Input id="xe-u-email" name="email" type="email" required />
               </Field>
-              <Field>
-                <FieldLabel htmlFor="xe-u-password">Temporary password</FieldLabel>
-                <Input id="xe-u-password" name="password" type="text" minLength={8} required autoComplete="off" />
-                <FieldDescription>At least 8 characters. They can change it from their account page.</FieldDescription>
-              </Field>
+              {byEmail ? null : (
+                <Field>
+                  <FieldLabel htmlFor="xe-u-password">Temporary password</FieldLabel>
+                  <Input id="xe-u-password" name="password" type="text" minLength={8} required autoComplete="off" />
+                  <FieldDescription>At least 8 characters. They can change it from their account page.</FieldDescription>
+                </Field>
+              )}
               <Field>
                 <FieldLabel>Role</FieldLabel>
                 <div className="xe:grid xe:grid-cols-2 xe:gap-2" role="radiogroup">
@@ -192,13 +226,22 @@ export function UsersView({ users }: { users: TeamMember[] }) {
                   ))}
                 </div>
               </Field>
+              {auth.email ? (
+                <button
+                  type="button"
+                  className="xe:self-start xe:text-sm xe:text-muted-foreground xe:underline-offset-4 xe:hover:text-foreground xe:hover:underline"
+                  onClick={() => setByEmail((v) => !v)}
+                >
+                  {byEmail ? "Set a temporary password instead" : "Send an email invite instead"}
+                </button>
+              ) : null}
             </FieldGroup>
             <DialogFooter>
               <Button type="button" variant="outline" onClick={() => setInviteOpen(false)}>
                 Cancel
               </Button>
               <Button type="submit" disabled={pending}>
-                {pending && <Spinner className="xe:size-4" />} Add member
+                {pending && <Spinner className="xe:size-4" />} {byEmail ? "Send invite" : "Add member"}
               </Button>
             </DialogFooter>
           </form>
@@ -229,6 +272,23 @@ export function UsersView({ users }: { users: TeamMember[] }) {
           </form>
         </DialogContent>
       </Dialog>
+
+      <AlertDialog open={!!resettingTwoFactor} onOpenChange={(o) => !o && setResettingTwoFactor(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Reset two-factor for {resettingTwoFactor?.name || resettingTwoFactor?.email}?</AlertDialogTitle>
+            <AlertDialogDescription>
+              Use this when they've lost their authenticator and backup codes. They'll sign in with their password only until they set it up again.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction variant="destructive" onClick={resetTwoFactor}>
+              Reset two-factor
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
       <AlertDialog open={!!removing} onOpenChange={(o) => !o && setRemoving(null)}>
         <AlertDialogContent>

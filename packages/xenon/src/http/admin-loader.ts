@@ -13,6 +13,15 @@ import {
   type XenonUser,
 } from "../core/types";
 import { roleOptions, type RoleOption } from "../core/roles";
+import { type AdminAuthOptions, adminAuthOptions, tokenOwner, twoFactorSettings } from "./auth-flows";
+
+/** Admin sections reachable without a session (#22), and the auth screen each shows. */
+const PUBLIC_AUTH_SECTIONS = new Map<string, "login" | "forgot" | "reset" | "invite">([
+  ["login", "login"],
+  ["forgot-password", "forgot"],
+  ["reset-password", "reset"],
+  ["accept-invite", "invite"],
+]);
 import { type AccessOp, evaluateAccess } from "../server/access";
 import { deniedFields, deniedPaths, hasFieldAccess } from "../server/field-access";
 import { signPresenceToken } from "../server/presence";
@@ -67,6 +76,8 @@ export interface AdminShellPayload {
   roles?: RoleOption[];
   /** `true` when the database adapter stores API keys (Settings → API keys). */
   apiKeys?: boolean;
+  /** Auth features (#22): email (invites), two-factor and its reminder cadence. */
+  auth?: { email: boolean; twoFactor: boolean; remindEveryDays: number | false };
 }
 
 /** Field-level access for the current user on one document, as schema paths (`seo.title`, `items.caption`). */
@@ -80,7 +91,20 @@ export interface AdminFieldAccess {
 export type AdminRouteData =
   | { kind: "redirect"; to: string; status: 302 }
   | { kind: "not-found"; shell?: AdminShellPayload }
-  | { kind: "auth"; mode: "setup" | "login"; shell: AdminShellPayload }
+  | {
+      kind: "auth";
+      /** `forgot`: request a reset email; `reset` / `invite`: choose a password from an emailed link (#22). */
+      mode: "setup" | "login" | "forgot" | "reset" | "invite";
+      /** Sign-in providers and whether password reset is available. */
+      options?: AdminAuthOptions;
+      /** The emailed token (`reset` / `invite`). */
+      token?: string;
+      /** Whose token it is; `null` when it's expired or unknown. */
+      account?: { email: string; name: string | null } | null;
+      /** An error code from a provider sign-in (`?error=`), shown on the login screen. */
+      error?: string;
+      shell: AdminShellPayload;
+    }
   | { kind: "access-denied"; label: string; shell: AdminShellPayload }
   | { kind: "dashboard"; data: DashboardData; shell: AdminShellPayload }
   | {
@@ -304,10 +328,20 @@ export async function loadAdminData(options: LoadAdminDataOptions): Promise<Admi
   if (!user || user.id.startsWith("apikey:")) {
     const needsSetup = (await countUsers(xenon)) === 0;
     if (needsSetup && section !== "setup") return { kind: "redirect", to: adminRoutes.setup(base), status: 302 };
-    if (!needsSetup && section !== "login") return { kind: "redirect", to: adminRoutes.login(base), status: 302 };
+    const authOptions = adminAuthOptions(config);
+    const publicMode = section ? PUBLIC_AUTH_SECTIONS.get(section) : undefined;
+    const mode = needsSetup ? "setup" : publicMode === "forgot" && !authOptions.passwordReset ? undefined : publicMode;
+    if (!mode) return { kind: "redirect", to: adminRoutes.login(base), status: 302 };
+    const token = mode === "reset" || mode === "invite" ? (queryValue(query, "token") ?? "") : undefined;
+    const auth = token !== undefined ? await xenon.getAuth() : null;
+    const owner = token && auth ? await tokenOwner(auth, token) : null;
+    const error = mode === "login" ? queryValue(query, "error")?.slice(0, 100) : undefined;
     return {
       kind: "auth",
-      mode: needsSetup ? "setup" : "login",
+      mode,
+      options: authOptions,
+      ...(token !== undefined ? { token, account: owner ? { email: owner.email, name: owner.name } : null } : {}),
+      ...(error ? { error } : {}),
       shell: {
         theme,
         basePath: base,
@@ -320,11 +354,17 @@ export async function loadAdminData(options: LoadAdminDataOptions): Promise<Admi
       },
     };
   }
-  if (section === "login" || section === "setup") {
+  if (section === "setup" || (section && PUBLIC_AUTH_SECTIONS.has(section))) {
     return { kind: "redirect", to: adminRoutes.dashboard(base), status: 302 };
   }
 
-  const userInfo: AdminUserInfo = { id: user.id, email: user.email, name: user.name ?? null, role: user.role };
+  const userInfo: AdminUserInfo = {
+    id: user.id,
+    email: user.email,
+    name: user.name ?? null,
+    role: user.role,
+    ...(user.twoFactorEnabled ? { twoFactorEnabled: true } : {}),
+  };
   const ctx = { user, overrideAccess: false } as const;
   const [readable, readableGlobals] = await Promise.all([
     filterReadableCollections(config, user),
@@ -348,6 +388,7 @@ export async function loadAdminData(options: LoadAdminDataOptions): Promise<Admi
     presignedUploads: xenon.supportsPresignedUploads,
     roles: roleOptions(config),
     apiKeys: xenon.supportsApiKeys,
+    auth: { email: adminAuthOptions(config).passwordReset, twoFactor: twoFactorSettings(config).enabled, remindEveryDays: twoFactorSettings(config).remindEveryDays },
   };
 
   // ------------------------------------------------------------------ dashboard

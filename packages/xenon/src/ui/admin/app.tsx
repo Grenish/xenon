@@ -154,6 +154,7 @@ export function AdminApp({ initialData, apiPath, action, router: hostRouter, fal
       presignedUploads={shell.presignedUploads}
       roles={shell.roles}
       apiKeys={shell.apiKeys}
+      auth={shell.auth}
     >
       <AdminRouteView data={data} />
     </AdminRoot>

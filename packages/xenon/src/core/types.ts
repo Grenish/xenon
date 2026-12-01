@@ -349,6 +349,8 @@ export interface XenonUser {
   role: XenonRole;
   /** Set when the request authenticated with an API key (static or from the database). */
   apiKey?: { id: string; name: string; scopes: ApiKeyScopes | null };
+  /** Session users: two-factor authentication is on (#22). */
+  twoFactorEnabled?: boolean;
 }
 
 /** Arguments every access function receives. */
@@ -529,6 +531,64 @@ export interface XenonAuthConfig {
    * `admin` stays the only role that manages the team, API keys and settings.
    */
   roles?: { readonly [role: string]: XenonRoleOptions };
+  /**
+   * Sends the emails Xenon needs (#22): password resets and team invites. Without one, those
+   * features are hidden in production; in development the emails are printed to the server log.
+   * See `resendMailer` / `smtpMailer` in `xenon-cms/server`, or pass any `{ send }`.
+   */
+  mailer?: XenonMailer;
+  /** Sign in with GitHub, Google or any OpenID Connect provider (#22). */
+  providers?: XenonAuthProviders;
+  /**
+   * Who may join by signing in with a provider. By default only existing team members can (their
+   * account is linked by verified email). With `domains`, anyone whose provider-verified email is on
+   * one of those domains gets an account with `role` (default `editor`).
+   */
+  autoProvision?: { domains: readonly string[]; role?: XenonRole };
+  /**
+   * Two-factor authentication (TOTP + backup codes), optional for every user (#22). Users without it
+   * are reminded after signing in, at most every `remindEveryDays` (default 7; `false` = never).
+   * `false` turns 2FA off entirely.
+   */
+  twoFactor?: false | { issuer?: string; remindEveryDays?: number | false };
+}
+
+/** An email Xenon asks the mailer to deliver. `html` and `text` are ready to send. */
+export interface XenonEmail {
+  kind: "password-reset" | "invite";
+  to: string;
+  subject: string;
+  text: string;
+  html: string;
+  /** The link the email points to (reset or invite acceptance page). */
+  url: string;
+}
+
+export interface XenonMailer {
+  send(email: XenonEmail): Promise<void>;
+}
+
+export interface XenonOAuthClient {
+  clientId: string;
+  clientSecret: string;
+}
+
+export interface XenonOidcProvider extends XenonOAuthClient {
+  /** Short id used in URLs (`{api}/auth/oauth2/callback/<id>`), e.g. `"okta"`. */
+  id: string;
+  /** Button label, e.g. `"Okta"`. */
+  name: string;
+  /** The provider's discovery document (`…/.well-known/openid-configuration`). */
+  discoveryUrl: string;
+  /** Default `["openid", "email", "profile"]`. */
+  scopes?: readonly string[];
+}
+
+export interface XenonAuthProviders {
+  github?: XenonOAuthClient;
+  google?: XenonOAuthClient;
+  /** Generic OpenID Connect providers (Okta, Auth0, Microsoft Entra ID, Keycloak, …). */
+  oidc?: readonly XenonOidcProvider[];
 }
 
 export interface XenonRoleOptions {

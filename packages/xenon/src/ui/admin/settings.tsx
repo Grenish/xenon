@@ -45,6 +45,7 @@ import { formatDate, initials, timeAgo } from "./format";
 import { type AdminTheme, useAdminRuntime, useRoleLabel } from "./runtime";
 import type { ApiKeyInfo } from "../../server/types";
 import { ApiKeysView } from "./api-keys";
+import { TwoFactorSection } from "./two-factor";
 import { type TeamMember, UsersView } from "./users";
 import { WebhooksView } from "./webhooks";
 
@@ -151,7 +152,8 @@ function Section({ title, description, children, footer, onSubmit, danger }: {
 
 function ProfileSettings({ sessions }: { sessions: AccountSession[] }) {
   const { user } = useAdmin();
-  const { run } = useAdminRuntime();
+  const { run, auth } = useAdminRuntime();
+  const twoFactorAvailable = auth.twoFactor;
   const roleLabel = useRoleLabel();
   const [saving, setSaving] = useState<"profile" | "password" | null>(null);
   const [name, setName] = useState(user.name ?? "");
@@ -234,6 +236,8 @@ function ProfileSettings({ sessions }: { sessions: AccountSession[] }) {
           </div>
         </FieldGroup>
       </Section>
+
+      {twoFactorAvailable ? <TwoFactorSection section={(p) => <Section {...p} />} /> : null}
 
       <SessionsSection sessions={sessions} />
     </>
