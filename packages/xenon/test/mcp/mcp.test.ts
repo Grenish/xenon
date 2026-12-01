@@ -1309,3 +1309,11 @@ describe("xenon-cms/mcp", () => {
     });
   });
 });
+
+describe("MCP path vs collection slugs", () => {
+  it("defineConfig rejects a collection whose slug is the MCP endpoint", async () => {
+    const { defineConfig: define, defineCollection: collection, text: textField } = await import("../../src/index");
+    expect(() => define({ collections: [collection({ slug: "mcp", fields: { title: textField() } })], mcp: mcpServer() })).toThrow(/clashes with the MCP endpoint/);
+    expect(() => define({ collections: [collection({ slug: "mcp", fields: { title: textField() } })], mcp: mcpServer({ path: "ai" }) })).not.toThrow();
+  });
+});

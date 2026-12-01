@@ -296,6 +296,12 @@ export function defineConfig<
   for (const c of config.collections) validateCollection(c, bySlug);
   validateGlobalsConfig(config.globals, bySlug, validateFields, (msg) => new XenonConfigError(msg));
   validateRoles(config.auth?.roles);
+  const mcpPath = config.mcp?.path;
+  if (mcpPath && bySlug.has(mcpPath)) {
+    throw new XenonConfigError(
+      `[xenon] Collection slug "${mcpPath}" clashes with the MCP endpoint ({api}/${mcpPath}). Rename the collection or pass \`mcpServer({ path })\`.`,
+    );
+  }
 
   return {
     ...config,

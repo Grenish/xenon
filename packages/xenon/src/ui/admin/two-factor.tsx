@@ -194,7 +194,7 @@ export function TwoFactorSection({ section }: { section: (props: { title: string
               </DialogHeader>
               <div className="xe:flex xe:flex-col xe:items-center xe:gap-4 xe:py-5">
                 {/* biome-ignore lint/security/noDangerouslySetInnerHtml: SVG generated locally from the otpauth URI. */}
-                <div className="xe:rounded-lg xe:border xe:border-border xe:bg-white xe:p-2 xe:[&>svg]:block" role="img" aria-label="QR code for your authenticator app" dangerouslySetInnerHTML={{ __html: qr }} />
+                <div className="xe:size-44 xe:shrink-0 xe:rounded-lg xe:border xe:border-border xe:bg-white xe:p-2 xe:[&>svg]:block xe:[&>svg]:size-full" role="img" aria-label="QR code for your authenticator app" dangerouslySetInnerHTML={{ __html: qr }} />
                 <p className="xe:text-center xe:text-xs xe:text-muted-foreground">
                   Can't scan? Enter this key: <code className="xe:font-mono xe:text-foreground">{manualKey(step.totpURI)}</code>
                 </p>
