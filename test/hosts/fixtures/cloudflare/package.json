@@ -1,0 +1,15 @@
+{
+  "name": "xenon-host-fixture-cloudflare",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "wrangler deploy --dry-run --outdir dist",
+    "start": "node ./serve.mjs"
+  },
+  "dependencies": {
+    "drizzle-orm": "0.45.4",
+    "postgres": "4.2.0",
+    "wrangler": "4.169.1",
+    "xenon-cms": "file:../../../../packages/xenon"
+  }
+}
