@@ -1,6 +1,6 @@
 ---
 title: Users and roles
-description: Manage administrator and editor accounts, configure user permissions, and provision API keys.
+description: Manage team accounts, built-in and custom roles, and scoped API keys.
 ---
 
 ## User management
@@ -31,14 +31,45 @@ Xenon uses BetterAuth to manage user accounts, password hashing, and session coo
 
 ## Roles and permissions
 
-Xenon provides two user roles:
+Xenon has two built-in roles:
 
 | Role | Access level | Capabilities |
 | --- | --- | --- |
-| `admin` | Full system access | Manage all collection documents, create or delete user accounts, invite editors, and configure presence settings. |
-| `editor` | Editorial access | Create, edit, draft, and publish collection documents. Cannot manage the team. |
+| `admin` | Full system access | Manage all collection documents, the team, API keys and settings. |
+| `editor` | Editorial access | Create, edit, draft, and publish collection documents. Cannot manage the team or API keys. |
 
 Admins open **Settings**, then the **Team** tab (`/admin/settings/team`), to create new accounts, change existing user roles, or revoke access.
+
+### Custom roles
+
+Add roles in `auth.roles`, then check them in your [access functions](/docs/concepts/access):
+
+```ts title="src/xenon.config.ts"
+export default defineConfig({
+  collections: [posts],
+  auth: {
+    roles: {
+      author: { label: "Author", description: "Writes and edits their own posts." },
+      reviewer: { label: "Reviewer" },
+    },
+  },
+});
+```
+
+Custom roles appear in the Team tab and when creating API keys. Role names use lowercase letters, digits, `-` and `_`. You can also give `admin` and `editor` a different `label` or `description` here.
+
+A role grants nothing by itself: what an `author` can do is what your access functions allow. `admin` stays the only role that can manage the team, API keys and settings. A user whose role is later removed from the config is treated as an `editor`.
+
+To type `user.role` strictly, register your roles once:
+
+```ts title="src/xenon-roles.d.ts"
+declare module "xenon-cms" {
+  interface XenonRoles {
+    author: true;
+    reviewer: true;
+  }
+}
+```
 
 ## Public sign-up restrictions
 
@@ -46,22 +77,48 @@ Public self-registration is permanently disabled. Only admins can add users, fro
 
 When inviting team members, an admin provisions their email address and initial password. The invited user can subsequently log in at `/admin/login` and update their password in the `/admin/account` settings.
 
-## Programmatic API keys
+## API keys
 
-Configure static API keys for automated scripts, CI/CD pipelines, or microservices in your `xenon.config.ts`:
+API keys let scripts, apps and AI agents call `/api/xenon/*` without a user session:
+
+```bash
+curl -H "Authorization: Bearer xe_…" https://example.com/api/xenon/posts
+```
+
+### Keys managed in the admin
+
+Admins create keys in **Settings → API keys** (`/admin/settings/api-keys`). Each key has:
+
+- a **name**, and a **role**: the key follows the same access rules as a user with that role;
+- optional **scopes**: limit it to some collections and globals, and to some operations (`read`, `create`, `update`, `delete`). Anything outside the scopes is refused, even if the role allows it;
+- an optional **expiry** (30 days, 90 days, a year, or never).
+
+The full key (`xe_` + 43 characters) is shown once, right after it's created. Xenon stores only its SHA-256 hash and the first few characters, so you can tell keys apart. **Revoke** stops a key immediately. The list shows when each key was last used, updated at most once a minute.
+
+API keys can't manage the team or other API keys, even with the `admin` role: that always needs a signed-in admin. Keys are stored in the `xenon_api_keys` table by the memory, PGlite, Drizzle and Postgres adapters.
+
+From server code, the Local API manages keys too (these calls are trusted, so check permissions yourself):
+
+```ts
+const { key, apiKey } = await xenon.createApiKey({
+  name: "Nightly import",
+  role: "editor",
+  scopes: { collections: { posts: ["read", "create", "update"] } },
+  expiresAt: new Date(Date.now() + 90 * 86_400_000),
+});
+await xenon.revokeApiKey(apiKey.id);
+```
+
+### Static keys in config
+
+Keys in `auth.apiKeys` still work, and take the same optional `scopes`. They're compared in constant time, but changing one means a redeploy:
 
 ```ts
 auth: {
   apiKeys: [
-    { key: process.env.CI_SYNC_KEY!, role: "editor", name: "Deploy Script" },
+    { key: process.env.CI_SYNC_KEY!, role: "editor", name: "Deploy Script", scopes: { collections: { posts: ["read"] } } },
   ],
 }
-```
-
-External clients can authenticate requests against `/api/xenon/*` by passing the key in an HTTP header:
-
-```bash
-curl -H "Authorization: Bearer your-api-key" https://example.com/api/xenon/posts
 ```
 
 ## Next steps

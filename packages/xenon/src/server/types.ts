@@ -27,11 +27,42 @@ import type {
   RuntimePopulate,
   RuntimeSelect,
   SelectInput,
+  ApiKeyScopes,
   XenonConfig,
+  XenonRole,
   XenonUser,
 } from "../core/types";
 
 export type XenonOperation = "create" | "update" | "delete";
+
+/** A stored API key as the Local API and admin show it (no key or hash). */
+export interface ApiKeyInfo {
+  id: string;
+  name: string;
+  /** The key's first characters, e.g. `xe_Ab12Cd`. */
+  prefix: string;
+  role: XenonRole;
+  scopes: ApiKeyScopes | null;
+  createdBy: string | null;
+  createdAt: string;
+  expiresAt: string | null;
+  lastUsedAt: string | null;
+  revokedAt: string | null;
+  /** `active`, `expired` or `revoked`. */
+  status: "active" | "expired" | "revoked";
+}
+
+export interface CreateApiKeyOptions {
+  name: string;
+  /** `admin`, `editor` or a role from `auth.roles`. */
+  role: XenonRole;
+  /** Narrow the key to some collections / globals and operations (default: the role's full access). */
+  scopes?: ApiKeyScopes | null;
+  /** When the key stops working (default: never). */
+  expiresAt?: Date | string | null;
+  /** The user creating the key (recorded as `createdBy`). */
+  user?: XenonUser | null;
+}
 
 export interface XenonChangeEvent {
   collection: string;
@@ -453,6 +484,20 @@ export interface XenonInstance<Cfg extends XenonConfig = XenonConfig> {
   getUser(headers: Headers): Promise<XenonUser | null>;
   /** Handle a BetterAuth request (`{api.path}/auth/*`). 404 when auth is not configured. */
   handleAuthRequest(request: Request): Promise<Response>;
+
+  /** `true` when the database adapter stores API keys (Settings → API keys). */
+  readonly supportsApiKeys: boolean;
+  /**
+   * Creates an API key (#19). Returns the full key once: only its hash is stored. Trusted (no access
+   * check): gate callers yourself; the admin and REST allow it to admins signed in with a session.
+   */
+  createApiKey(options: CreateApiKeyOptions): Promise<{ key: string; apiKey: ApiKeyInfo }>;
+  /** Every stored API key, newest first (never the key itself). */
+  listApiKeys(): Promise<ApiKeyInfo[]>;
+  /** Revokes a key at once (it stays listed, marked revoked). */
+  revokeApiKey(id: string): Promise<ApiKeyInfo>;
+  /** Deletes a key for good. */
+  deleteApiKey(id: string): Promise<void>;
   /** Stream an uploaded file (`{api.path}/_files/{key}`); `null` if missing or unsupported. */
   readFile(key: string): Promise<StoredFile | null>;
   /** `true` when the configured storage adapter supports direct presigned uploads (`createPresignedUpload` + `head` + `readRange`). */

@@ -1,4 +1,5 @@
 "use client";
+import type { RoleOption } from "../../core/roles";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { Toaster } from "../components/sonner";
 import { TooltipProvider } from "../components/tooltip";
@@ -27,12 +28,16 @@ export interface AdminRootProps {
   presenceToken?: string | null;
   /** `true` when the configured storage adapter supports direct presigned uploads (`_presign` → PUT → `_complete`). */
   presignedUploads?: boolean;
+  /** Roles users and API keys can have (shell `roles`). */
+  roles?: RoleOption[];
+  /** `true` when API keys can be managed (shell `apiKeys`). */
+  apiKeys?: boolean;
   children: ReactNode;
 }
 
 const EMPTY_GLOBALS: ClientGlobal[] = [];
 
-function SignedIn({ basePath, apiPath, collections, globals, user, presenceToken, children }: Omit<AdminRootProps, "theme" | "action" | "router" | "user" | "presignedUploads"> & { user: AdminUserInfo }) {
+function SignedIn({ basePath, apiPath, collections, globals, user, presenceToken, children }: Omit<AdminRootProps, "theme" | "action" | "router" | "user" | "presignedUploads" | "roles" | "apiKeys"> & { user: AdminUserInfo }) {
   const services = useServices();
   const safeGlobals = globals ?? EMPTY_GLOBALS;
   const value = useMemo(
@@ -48,7 +53,7 @@ function SignedIn({ basePath, apiPath, collections, globals, user, presenceToken
 }
 
 /** Root of the admin: scoped `.xenon-admin` element, theme, portals, toasts and runtime services. */
-export function AdminRoot({ theme, basePath, apiPath, action, router, collections, globals, user, presenceToken, presignedUploads, children }: AdminRootProps) {
+export function AdminRoot({ theme, basePath, apiPath, action, router, collections, globals, user, presenceToken, presignedUploads, roles, apiKeys, children }: AdminRootProps) {
   const rootRef = useRef<HTMLDivElement | null>(null);
   const [portal, setPortal] = useState<HTMLElement | null>(null);
   const current = useAdminTheme(theme);
@@ -65,7 +70,7 @@ export function AdminRoot({ theme, basePath, apiPath, action, router, collection
   }, [dark]);
 
   const runtime = (
-    <AdminRuntimeProvider basePath={basePath} apiPath={apiPath} action={action} theme={theme} presignedUploads={presignedUploads}>
+    <AdminRuntimeProvider basePath={basePath} apiPath={apiPath} action={action} theme={theme} presignedUploads={presignedUploads} roles={roles} apiKeys={apiKeys}>
       {user ? (
         <SignedIn basePath={basePath} apiPath={apiPath} collections={collections} globals={globals} user={user} presenceToken={presenceToken}>
           {children}

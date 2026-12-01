@@ -38,14 +38,18 @@ import { useAdminRuntime } from "./runtime";
 type Role = AdminUserInfo["role"];
 export type TeamMember = AdminUserInfo & { createdAt: string };
 
-const ROLE_HELP: Record<Role, string> = {
-  admin: "Full access, including managing the team.",
-  editor: "Can create, edit and publish content.",
-};
+/** `"an admin"`, `"an editor"`, `"a reviewer"`. */
+function withArticle(label: string): string {
+  const lower = label.toLowerCase();
+  return `${/^[aeiou]/.test(lower) ? "an" : "a"} ${lower}`;
+}
 
 export function UsersView({ users }: { users: TeamMember[] }) {
   const { user: me } = useAdmin();
-  const { run } = useAdminRuntime();
+  const { run, roles } = useAdminRuntime();
+  const roleLabel = (id: string) => roles.find((r) => r.id === id)?.label ?? id;
+  // Editor first in the invite dialog (the usual choice), admin last.
+  const inviteRoles = [...roles.filter((r) => r.id !== "admin"), ...roles.filter((r) => r.id === "admin")];
   const [inviteOpen, setInviteOpen] = useState(false);
   const [pending, setPending] = useState(false);
   const [role, setRole] = useState<Role>("editor");
@@ -68,7 +72,7 @@ export function UsersView({ users }: { users: TeamMember[] }) {
 
   async function changeRole(u: TeamMember, next: Role) {
     const res = await run({ type: "users.setRole", userId: u.id, role: next }, { refresh: true });
-    if (res.ok) toast.success(`${u.name || u.email} is now ${next === "admin" ? "an admin" : "an editor"}.`);
+    if (res.ok) toast.success(`${u.name || u.email} is now ${withArticle(roleLabel(next))}.`);
     else toast.error(res.error.message);
   }
 
@@ -98,7 +102,7 @@ export function UsersView({ users }: { users: TeamMember[] }) {
         <div className="xe:flex xe:flex-col xe:gap-1">
           <h2 className="xe:text-[15px] xe:font-semibold">Team</h2>
           <p className="xe:text-sm xe:text-muted-foreground">
-            {users.length === 1 ? "1 person" : `${users.length} people`} can sign in. Admins manage the team; editors work on content.
+            {users.length === 1 ? "1 person" : `${users.length} people`} can sign in. Admins manage the team; {roles.length > 2 ? "other roles" : "editors"} work on content.
           </p>
         </div>
         <Button onClick={() => setInviteOpen(true)}>
@@ -120,7 +124,7 @@ export function UsersView({ users }: { users: TeamMember[] }) {
                 {u.email} · joined {timeAgo(u.createdAt)}
               </p>
             </div>
-            <Badge variant={u.role === "admin" ? "outline" : "secondary"}>{u.role === "admin" ? "Admin" : "Editor"}</Badge>
+            <Badge variant={u.role === "admin" ? "outline" : "secondary"}>{roleLabel(u.role)}</Badge>
             {u.id !== me.id && (
               <DropdownMenu>
                 <DropdownMenuTrigger render={<Button variant="ghost" size="icon" aria-label={`Options for ${u.email}`} />}>
@@ -130,8 +134,9 @@ export function UsersView({ users }: { users: TeamMember[] }) {
                   <DropdownMenuGroup>
                     <DropdownMenuLabel>Role</DropdownMenuLabel>
                     <DropdownMenuRadioGroup value={u.role} onValueChange={(v) => changeRole(u, v as Role)}>
-                      <DropdownMenuRadioItem value="admin">Admin</DropdownMenuRadioItem>
-                      <DropdownMenuRadioItem value="editor">Editor</DropdownMenuRadioItem>
+                      {roles.map((r) => (
+                        <DropdownMenuRadioItem key={r.id} value={r.id}>{r.label}</DropdownMenuRadioItem>
+                      ))}
                     </DropdownMenuRadioGroup>
                   </DropdownMenuGroup>
                   <DropdownMenuSeparator />
@@ -172,17 +177,17 @@ export function UsersView({ users }: { users: TeamMember[] }) {
               <Field>
                 <FieldLabel>Role</FieldLabel>
                 <div className="xe:grid xe:grid-cols-2 xe:gap-2" role="radiogroup">
-                  {(["editor", "admin"] as const).map((r) => (
+                  {inviteRoles.map((r) => (
                     <button
-                      key={r}
+                      key={r.id}
                       type="button"
                       role="radio"
-                      aria-checked={role === r}
-                      onClick={() => setRole(r)}
+                      aria-checked={role === r.id}
+                      onClick={() => setRole(r.id)}
                       className="xe:rounded-lg xe:border xe:border-input xe:p-3 xe:text-left xe:transition-colors xe:hover:bg-muted/60 xe:aria-checked:border-primary xe:aria-checked:bg-accent xe:aria-checked:ring-1 xe:aria-checked:ring-primary"
                     >
-                      <span className="xe:block xe:text-sm xe:font-medium">{r === "admin" ? "Admin" : "Editor"}</span>
-                      <span className="xe:block xe:text-xs xe:text-muted-foreground">{ROLE_HELP[r]}</span>
+                      <span className="xe:block xe:text-sm xe:font-medium">{r.label}</span>
+                      {r.description ? <span className="xe:block xe:text-xs xe:text-muted-foreground">{r.description}</span> : null}
                     </button>
                   ))}
                 </div>

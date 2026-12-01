@@ -17,7 +17,7 @@ The Xenon REST API is mounted under `app/api/xenon/[...slug]/route.ts`.
 └── auth/*                   (BetterAuth endpoints)
 ```
 
-Published reads are public by default unless restricted by collection access rules. Protected operations require either a session cookie from `/admin/login` or an `Authorization: Bearer <key>` header matching a key configured in `auth.apiKeys`.
+Published reads are public by default unless restricted by collection access rules. Protected operations require either a session cookie from `/admin/login` or an `Authorization: Bearer <key>` header with an [API key](/docs/admin/editors#api-keys) (created in **Settings → API keys**, or configured in `auth.apiKeys`). Row-level access rules filter lists and answer `404` for documents the caller can't see; field-level rules remove unreadable fields from responses.
 
 ## Document endpoints
 

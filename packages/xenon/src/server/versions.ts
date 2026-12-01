@@ -55,7 +55,8 @@ export interface VersionRuntime {
   init(): Promise<void>;
   requireDb(): DatabaseAdapter;
   requireCollection(slug: string): AnyCollection;
-  checkAccess(collection: AnyCollection, op: "read" | "update", ctx: CallContext, draft?: boolean): Promise<void>;
+  /** Throws when denied; with `target`, a row-level rule must match that document (else `NOT_FOUND`). */
+  checkAccess(collection: AnyCollection, op: "read" | "update", ctx: CallContext, draft?: boolean, target?: { id: string }): Promise<unknown>;
   toDoc(collection: AnyCollection, record: DocumentRecord, draft: boolean): AnyDoc;
   /** Collection/field `afterRead` hooks for a document read on behalf of `ctx`. */
   afterRead(collection: AnyCollection, doc: AnyDoc, ctx: CallContext): Promise<AnyDoc>;
@@ -111,7 +112,7 @@ export function createVersionMethods(
     async findVersions(o) {
       await rt.init();
       const { collection, db } = versioned(o.collection);
-      await rt.checkAccess(collection, "read", o, true);
+      await rt.checkAccess(collection, "read", o, true, { id: o.id });
       const owner = await db.findById(collection.slug, o.id);
       if (!owner) throw new XenonError("NOT_FOUND", `Document "${o.id}" not found in "${collection.slug}".`);
       const limit = Math.min(Math.max(1, Math.floor(o.limit ?? 10)), 100);
@@ -129,6 +130,12 @@ export function createVersionMethods(
       if (!version) return null;
       const owner = await db.findById(collection.slug, version.documentId);
       if (!owner) return null;
+      try {
+        await rt.checkAccess(collection, "read", o, true, { id: owner.id });
+      } catch (err) {
+        if (err instanceof XenonError && err.code === "NOT_FOUND") return null;
+        throw err;
+      }
       return (await toVersion(collection, version, owner, o)) as never;
     },
 

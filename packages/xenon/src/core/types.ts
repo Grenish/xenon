@@ -2,7 +2,7 @@
  * Core type definitions + the type-level inference engine.
  * Everything here is erased at runtime — no imports with side effects.
  */
-import type { DatabaseAdapter, PresenceStore, StorageAdapter, WhereOperators } from "../adapters/types";
+import type { DatabaseAdapter, PresenceStore, StorageAdapter, Where, WhereOperators } from "../adapters/types";
 import type { AnyGlobal } from "./global";
 import type { AnyCollectionHooks, CollectionHooks, FieldHooks } from "./hooks";
 
@@ -122,6 +122,8 @@ export interface BaseFieldOptions<V> {
   validate?: FieldValidateFn<V>;
   /** Field lifecycle hooks (see `FieldHooks`). Server-only: never sent to the admin client. */
   hooks?: FieldHooks<V>;
+  /** Field-level access (see `FieldAccess`). Server-only. */
+  access?: FieldAccess;
 }
 
 /**
@@ -186,6 +188,8 @@ interface ContainerFieldOptions<V> {
   validate?: FieldValidateFn<V>;
   /** Field lifecycle hooks; a container's hook runs after the hooks of its nested fields. */
   hooks?: FieldHooks<V>;
+  /** Field-level access (see `FieldAccess`); applies to the whole container. Server-only. */
+  access?: FieldAccess;
 }
 
 export interface GroupFieldOptions<Fs extends FieldsMap = FieldsMap> extends ContainerFieldOptions<Record<string, unknown>> {
@@ -306,16 +310,90 @@ export type FieldsMap = { readonly [key: string]: Field };
 
 export type DocumentStatus = "draft" | "published";
 
-export type XenonRole = "admin" | "editor";
+/**
+ * Custom role registry (#19). Declare the roles from `auth.roles` here to type `user.role` strictly:
+ *
+ * ```ts
+ * declare module "xenon-cms" {
+ *   interface XenonRoles { author: true; reviewer: true }
+ * }
+ * ```
+ *
+ * Without it, `user.role` is `"admin" | "editor" | (string & {})`.
+ */
+// biome-ignore lint/suspicious/noEmptyInterface: augmentation point
+export interface XenonRoles {}
+
+/** `admin` (superuser: team, API keys, settings), `editor` (the default), or a custom role from `auth.roles`. */
+export type XenonRole =
+  | "admin"
+  | "editor"
+  | ([keyof XenonRoles] extends [never] ? string & {} : Extract<keyof XenonRoles, string>);
+
+/** An operation an API key can be scoped to. */
+export type ApiKeyOperation = "read" | "create" | "update" | "delete";
+
+/**
+ * What an API key may do, on top of its role's access rules. A collection or global missing from the
+ * map is off limits. `null` scopes (the default) leave the role's access unchanged.
+ */
+export interface ApiKeyScopes {
+  collections?: { readonly [slug: string]: readonly ApiKeyOperation[] };
+  globals?: { readonly [slug: string]: readonly ("read" | "update")[] };
+}
 
 export interface XenonUser {
   id: string;
   email: string;
   name?: string | null;
   role: XenonRole;
+  /** Set when the request authenticated with an API key (static or from the database). */
+  apiKey?: { id: string; name: string; scopes: ApiKeyScopes | null };
 }
 
-export type AccessFn = (args: { user: XenonUser | null }) => boolean | Promise<boolean>;
+/** Arguments every access function receives. */
+export interface AccessArgs {
+  user: XenonUser | null;
+  /** The document id, for operations on one existing document (`findById`, `update`, `delete`, …). */
+  id?: string;
+  /** The current document (working copy), when the operation targets one existing document. */
+  doc?: Record<string, unknown>;
+  /** The submitted data on `create` (after validation and `beforeChange` hooks). */
+  data?: Record<string, unknown>;
+}
+
+/**
+ * `true` allows, `false` denies. A `Where` allows the operation only on matching documents: `find`
+ * returns just those (the filter runs in the database), and single-document operations on other
+ * documents fail with `NOT_FOUND`. On `create`, the `Where` is checked against the submitted data.
+ */
+export type AccessResult = boolean | Where;
+
+export type AccessFn = (args: AccessArgs) => AccessResult | Promise<AccessResult>;
+
+/** Arguments of a field access function (evaluated once per document). */
+export interface FieldAccessArgs {
+  user: XenonUser | null;
+  id?: string;
+  /** The stored document (working copy) on reads and updates. */
+  doc?: Record<string, unknown>;
+  /** The submitted data on create and update. */
+  data?: Record<string, unknown>;
+}
+
+export type FieldAccessFn = (args: FieldAccessArgs) => boolean | Promise<boolean>;
+
+/**
+ * Field-level access (#19), enforced when `overrideAccess` is `false` (REST, admin, MCP). Denied
+ * `read` removes the field from responses; denied `create` / `update` silently ignores submitted
+ * values (the default / stored value is kept). Fields inside groups, arrays and blocks are supported.
+ * Fields whose `read` is denied for the user can't be used in `where` or `sort`.
+ */
+export interface FieldAccess {
+  read?: FieldAccessFn;
+  create?: FieldAccessFn;
+  update?: FieldAccessFn;
+}
 
 export interface CollectionAccess {
   read?: AccessFn;
@@ -440,8 +518,23 @@ export interface XenonAuthConfig {
   baseURL?: string;
   /** Extra origins allowed to call auth endpoints (CSRF protection). */
   trustedOrigins?: readonly string[];
-  /** API keys accepted by the REST API (`Authorization: Bearer <key>`). */
-  apiKeys?: readonly { key: string; role: XenonRole; name?: string }[];
+  /**
+   * Static API keys accepted by the REST API (`Authorization: Bearer <key>`). Prefer keys created
+   * in Settings → API keys: they are hashed, scoped, can expire and are revoked instantly.
+   */
+  apiKeys?: readonly { key: string; role: XenonRole; name?: string; scopes?: ApiKeyScopes }[];
+  /**
+   * Custom roles (#19), beside the built-in `admin` and `editor`. Keys are role names (lowercase
+   * letters, digits, `-` and `_`); your access functions check them (`user.role === "author"`).
+   * `admin` stays the only role that manages the team, API keys and settings.
+   */
+  roles?: { readonly [role: string]: XenonRoleOptions };
+}
+
+export interface XenonRoleOptions {
+  /** Shown in the admin (default: the role name, capitalized). */
+  label?: string;
+  description?: string;
 }
 
 export interface XenonConfigInput<

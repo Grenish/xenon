@@ -238,3 +238,41 @@ export function toClientGlobal(global: AnyGlobal): ClientGlobal {
     },
   };
 }
+
+/** Field-level access for one document, as schema paths (see `AdminFieldAccess`). */
+export interface ClientFieldAccess {
+  hidden: readonly string[];
+  readOnly: readonly string[];
+}
+
+/**
+ * Client fields with field-level access applied (#19): fields the user can't read are hidden, ones
+ * they can't set are read-only. Paths are schema paths (`seo.title`, `items.caption`,
+ * `content.<blockSlug>.<field>`). Returns `fields` itself when nothing applies.
+ */
+export function applyFieldAccess(fields: ClientField[], access: ClientFieldAccess | undefined, prefix = ""): ClientField[] {
+  if (!access || (!access.hidden.length && !access.readOnly.length)) return fields;
+  return fields.map((field) => {
+    const path = prefix ? `${prefix}.${field.name}` : field.name;
+    const hidden = access.hidden.includes(path);
+    const readOnly = access.readOnly.includes(path);
+    let next: ClientField = hidden || readOnly
+      ? { ...field, admin: { ...field.admin, ...(hidden ? { hidden: true } : {}), ...(readOnly ? { readOnly: true } : {}) } }
+      : field;
+    if (field.fields) {
+      const nested = applyFieldAccess(field.fields, access, path);
+      if (nested !== field.fields) next = { ...next, fields: nested };
+    }
+    if (field.blocks) {
+      let changed = false;
+      const blocks = field.blocks.map((block) => {
+        const nested = applyFieldAccess(block.fields, access, `${path}.${block.slug}`);
+        if (nested === block.fields) return block;
+        changed = true;
+        return { ...block, fields: nested };
+      });
+      if (changed) next = { ...next, blocks };
+    }
+    return next;
+  });
+}

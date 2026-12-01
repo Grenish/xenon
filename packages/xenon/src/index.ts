@@ -55,6 +55,8 @@ export {
 export type { ValidationIssue, ValidationMode, ValidationResult } from "./core/validation";
 export { SYSTEM_KEYS, UPLOAD_KEYS } from "./core/types";
 export { evaluateCondition } from "./core/condition";
+export { isKnownRole, roleOptions } from "./core/roles";
+export type { RoleOption } from "./core/roles";
 export {
   mergeLivePreviewData,
   subscribeLivePreview,

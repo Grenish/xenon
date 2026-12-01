@@ -204,7 +204,7 @@ export interface DashboardData {
   activity: { days: number; edited: string[]; created: string[] };
 }
 
-export type SettingsTab = "profile" | "appearance" | "team";
+export type SettingsTab = "profile" | "appearance" | "team" | "api-keys";
 
 /** A signed-in session of the current user (no token: revocation is resolved on the server by id). */
 export interface AccountSession {

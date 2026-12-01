@@ -1,36 +1,8 @@
 import { getSchema } from "better-auth/db";
-import { compareStrings, compareValues, matchesOperators } from "./match";
+import { compareStrings, compareValues, getPathValue, matchesWhere as matches, valueFor } from "./match";
 import { fallbackSearchText, scoreMemorySearch } from "./search";
 import { SlugConflictError, UniqueConflictError, UpdateConflictError } from "./types";
-import type { DatabaseAdapter, DatabaseInitOptions, DocumentRecord, FieldIndexSpec, VersionRecord, Where } from "./types";
-
-const systemKeys = new Set(["id", "slug", "status", "createdAt", "updatedAt"]);
-
-function getPathValue(data: Record<string, unknown>, path: readonly string[]): unknown {
-  let current: unknown = data;
-  for (const segment of path) {
-    if (
-      typeof current !== "object" ||
-      current === null ||
-      Array.isArray(current) ||
-      !Object.hasOwn(current, segment)
-    ) {
-      return undefined;
-    }
-    current = (current as Record<string, unknown>)[segment];
-  }
-  return current;
-}
-
-function valueFor(record: DocumentRecord, key: string, source: "published" | "draft"): unknown {
-  if (key === "createdAt" || key === "updatedAt") return record[key].toISOString();
-  if (systemKeys.has(key)) return record[key as keyof DocumentRecord];
-  const data = source === "draft" ? record.draftData ?? record.data : record.data;
-  if (!key.includes(".")) return Object.hasOwn(data, key) ? data[key] : undefined;
-  const parts = key.split(".");
-  if (parts.some((p) => !p)) return undefined;
-  return getPathValue(data, parts);
-}
+import type { ApiKeyRecord, DatabaseAdapter, DatabaseInitOptions, DocumentRecord, FieldIndexSpec, VersionRecord } from "./types";
 
 function uniqueFieldValue(data: Record<string, unknown>, spec: FieldIndexSpec): string | number | boolean | null {
   const raw = getPathValue(data, spec.path);
@@ -38,16 +10,6 @@ function uniqueFieldValue(data: Record<string, unknown>, spec: FieldIndexSpec): 
   if (spec.type === "number") return typeof raw === "number" && Number.isFinite(raw) ? (Object.is(raw, -0) ? 0 : raw) : null;
   if (spec.type === "boolean") return typeof raw === "boolean" ? raw : null;
   return null;
-}
-
-function matches(record: DocumentRecord, where: Where, source: "published" | "draft"): boolean {
-  return Object.entries(where).every(([key, operators]) => {
-    if (operators === undefined) return true;
-    if (key === "and") return Array.isArray(operators) && operators.every((part) => matches(record, part, source));
-    if (key === "or") return Array.isArray(operators) && operators.some((part) => matches(record, part, source));
-    if (!operators || Array.isArray(operators)) return false;
-    return matchesOperators(valueFor(record, key, source), operators, key === "createdAt" || key === "updatedAt");
-  });
 }
 
 /** Sets or clears an optional schedule column (kept absent when `null`, like the Postgres adapter). */
@@ -81,6 +43,7 @@ function paginate<T>(rows: T[], limit: number, page: number) {
 export function memoryAdapter(): DatabaseAdapter {
   const records = new Map<string, DocumentRecord>();
   const versions = new Map<string, VersionRecord>();
+  const apiKeys = new Map<string, ApiKeyRecord>();
   const searchIndex = new Map<string, { live: string; draft: string | null }>();
   const authRows: Record<string, Record<string, unknown>[]> = Object.create(null);
   const uniqueSpecs = new Map<string, FieldIndexSpec>();
@@ -274,6 +237,38 @@ export function memoryAdapter(): DatabaseAdapter {
         .filter((r) => r.deletedAt == null && dueAt(r) <= at)
         .sort((a, b) => dueAt(a) - dueAt(b) || compareStrings(a.id, b.id));
       return structuredClone(limit > 0 ? rows.slice(0, limit) : rows);
+    },
+    async createApiKey(input) {
+      if ([...apiKeys.values()].some((k) => k.hash === input.hash)) throw new Error("[xenon] Duplicate API key hash.");
+      const record: ApiKeyRecord = {
+        ...structuredClone(input),
+        id: crypto.randomUUID(),
+        createdAt: new Date(),
+        lastUsedAt: null,
+        revokedAt: null,
+      };
+      apiKeys.set(record.id, record);
+      return structuredClone(record);
+    },
+    async findApiKeyByHash(hash) {
+      for (const key of apiKeys.values()) if (key.hash === hash) return structuredClone(key);
+      return null;
+    },
+    async listApiKeys() {
+      return structuredClone(
+        [...apiKeys.values()].sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime() || compareStrings(a.id, b.id)),
+      );
+    },
+    async updateApiKey(id, patch) {
+      const key = apiKeys.get(id);
+      if (!key) return null;
+      if (patch.name !== undefined) key.name = patch.name;
+      if (patch.lastUsedAt !== undefined) key.lastUsedAt = new Date(patch.lastUsedAt);
+      if (patch.revokedAt !== undefined) key.revokedAt = patch.revokedAt === null ? null : new Date(patch.revokedAt);
+      return structuredClone(key);
+    },
+    async deleteApiKey(id) {
+      return apiKeys.delete(id);
     },
     async getAuthDatabase(options) {
       for (const model of Object.keys(getSchema(options))) authRows[model] ??= [];

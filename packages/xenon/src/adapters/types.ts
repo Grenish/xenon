@@ -3,7 +3,7 @@
  * the shared conformance suite in test/adapters/. Change only via the coordinator.
  */
 import type { BetterAuthOptions } from "better-auth";
-import type { DocumentStatus } from "../core/types";
+import type { ApiKeyScopes, DocumentStatus } from "../core/types";
 
 /* -------------------------------------------------------------------------- */
 /*                                  Database                                  */
@@ -36,6 +36,29 @@ export interface DocumentRecord {
    * rows keep their slug and unique values (so a restore never collides).
    */
   deletedAt?: Date | null;
+}
+
+/** A stored API key (#19). `hash` is the hex SHA-256 of the full key; `prefix` its first characters, for display. */
+export interface ApiKeyRecord {
+  id: string;
+  name: string;
+  prefix: string;
+  hash: string;
+  role: string;
+  scopes: ApiKeyScopes | null;
+  createdBy: string | null;
+  createdAt: Date;
+  expiresAt: Date | null;
+  lastUsedAt: Date | null;
+  revokedAt: Date | null;
+}
+
+export type CreateApiKeyInput = Pick<ApiKeyRecord, "name" | "prefix" | "hash" | "role" | "scopes" | "createdBy" | "expiresAt">;
+
+export interface UpdateApiKeyInput {
+  name?: string;
+  lastUsedAt?: Date;
+  revokedAt?: Date | null;
 }
 
 export interface WhereOperators {
@@ -307,6 +330,17 @@ export interface DatabaseAdapter {
    * Trashed rows are never due. Oldest due first.
    */
   findDue?(args: FindDueArgs): Promise<DocumentRecord[]>;
+
+  /*
+   * API keys (#19). Optional: adapters that implement all five back keys created in Settings → API
+   * keys. Only the SHA-256 hash of a key is stored.
+   */
+  createApiKey?(input: CreateApiKeyInput): Promise<ApiKeyRecord>;
+  findApiKeyByHash?(hash: string): Promise<ApiKeyRecord | null>;
+  /** Newest first. */
+  listApiKeys?(): Promise<ApiKeyRecord[]>;
+  updateApiKey?(id: string, patch: UpdateApiKeyInput): Promise<ApiKeyRecord | null>;
+  deleteApiKey?(id: string): Promise<boolean>;
 
   /** Release connections (tests, scripts). */
   close?(): Promise<void>;

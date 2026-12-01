@@ -222,10 +222,10 @@ describe("Low #28b: constant-time length-hiding API key comparison", () => {
       },
     });
     const editor = await resolveUser(cfg, null, new Headers({ authorization: "Bearer short-key" }));
-    expect(editor).toEqual({ id: "apikey:ci", email: "", name: "ci", role: "editor" });
+    expect(editor).toEqual({ id: "apikey:ci", email: "", name: "ci", role: "editor", apiKey: { id: "static:ci", name: "ci", scopes: null } });
 
     const admin = await resolveUser(cfg, null, new Headers({ authorization: "Bearer very-long-production-admin-key-0123456789" }));
-    expect(admin).toEqual({ id: "apikey:ops", email: "", name: "ops", role: "admin" });
+    expect(admin).toEqual({ id: "apikey:ops", email: "", name: "ops", role: "admin", apiKey: { id: "static:ops", name: "ops", scopes: null } });
 
     const invalid = await resolveUser(cfg, null, new Headers({ authorization: "Bearer wrong" }));
     expect(invalid).toBeNull();

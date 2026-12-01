@@ -9,7 +9,6 @@ You can control access to documents by defining permission functions on your col
 
 ```ts title="src/xenon.config.ts"
 import { defineCollection, text } from "xenon-cms";
-import type { XenonUser } from "xenon-cms";
 
 export const reports = defineCollection({
   slug: "reports",
@@ -25,7 +24,78 @@ export const reports = defineCollection({
 });
 ```
 
-Each access hook receives the currently authenticated user (`user: XenonUser | null`) and returns either a `boolean` or a `Promise<boolean>`.
+Each access function receives `{ user, id?, doc?, data? }`:
+
+| Argument | When it's set |
+| --- | --- |
+| `user` | Always: the signed-in user or API key (`XenonUser`), or `null`. |
+| `id` | Operations on one existing document (`findById`, `update`, `delete`, `restore`, versions, …). |
+| `doc` | The current document (working copy), with `id`. |
+| `data` | The submitted data on `create`. |
+
+It returns (or resolves to) `true`, `false`, or a **`Where` filter**. Anything else, including a forgotten `return`, denies.
+
+## Row-level access
+
+Return a `Where` filter to allow an operation only on matching documents. The filter is the same one `find` accepts, and it runs in the database:
+
+```ts title="src/collections/posts.ts"
+import { defineCollection, relation, text } from "xenon-cms";
+import type { AccessArgs } from "xenon-cms";
+
+const ownPosts = ({ user }: AccessArgs) => {
+  if (user?.role === "admin") return true;
+  if (!user) return false;
+  return { author: { equals: user.id } };
+};
+
+export const posts = defineCollection({
+  slug: "posts",
+  access: { read: ownPosts, update: ownPosts, delete: ownPosts, create: ownPosts },
+  fields: {
+    title: text({ required: true }),
+    author: text({ access: { update: ({ user }) => user?.role === "admin" } }),
+  },
+});
+```
+
+- **Lists** (`find`, the admin list, `GET /api/xenon/posts`) only return matching documents. Totals and pages count only those.
+- **Single documents** that don't match behave as if they don't exist: `findById` returns `null`, and `update` / `delete` fail with `NOT_FOUND` (a `404` over REST).
+- **`create`** checks the filter against the submitted data, so in the example an author can only create posts with `author` set to their own id.
+- **Populated relations** to documents the user can't read are left out.
+
+## Field-level access
+
+Any field, including fields inside groups, arrays and blocks, can declare its own `access`:
+
+```ts
+fields: {
+  title: text({ required: true }),
+  internalNotes: text({
+    access: { read: ({ user }) => user?.role === "admin" },
+  }),
+  status: select({
+    options: ["draft", "approved"],
+    defaultValue: "draft",
+    access: {
+      create: ({ user }) => user?.role === "admin",
+      update: ({ user }) => user?.role === "admin",
+    },
+  }),
+}
+```
+
+| Function | When it returns `false` |
+| --- | --- |
+| `read` | The field is removed from every response: reads, writes, versions and populated documents. It can't be used in `where` or `sort` (`FORBIDDEN`). The admin hides it. |
+| `create` | A submitted value is ignored and the field keeps its default. The admin shows it read-only on new documents. |
+| `update` | A submitted value is ignored and the stored value is kept. Inside arrays and blocks, rows are matched by their `id`. The admin shows it read-only. |
+
+Field access functions receive `{ user, id?, doc?, data? }` and return a boolean. Each one runs once per document. Collections and globals with field-level access are never publicly cached by the REST API.
+
+<Callout tone="warning">
+Full-text search (`search`) indexes every text field. If a field's contents must stay secret from some users, keep it out of a collection they can search, or restrict `read` on the whole collection.
+</Callout>
 
 ## Default access behavior
 
@@ -38,18 +108,21 @@ When no custom access configuration is provided, Xenon applies default permissio
 | `update` | Requires an authenticated user (`user !== null`). |
 | `delete` | Requires an authenticated user (`user !== null`). |
 
-## User roles
+## Roles
 
-Xenon authentication includes built-in roles:
-
-- `admin`: Full administrative access to manage collections, manage user accounts, and change system settings.
-- `editor`: Access to edit, create, and publish collection documents.
+Users and API keys have one role. `admin` and `editor` are built in, and you can add your own with `auth.roles` (see [Users and roles](/docs/admin/editors#custom-roles)):
 
 ```ts
 access: {
-  create: ({ user }) => user?.role === "admin",
+  create: ({ user }) => user?.role === "admin" || user?.role === "author",
 }
 ```
+
+`admin` is the only role that can manage the team, API keys and settings. What every role can do with content is up to your access functions.
+
+## API key scopes
+
+A request made with an API key carries `user.apiKey` (`{ id, name, scopes }`). When a key has scopes, Xenon refuses operations outside them before your access functions run, and the key's role applies on top. See [API keys](/docs/admin/editors#api-keys).
 
 ## Overriding access in local queries
 
@@ -80,7 +153,7 @@ export async function GET() {
 }
 ```
 
-HTTP endpoints exposed via `createApiHandler` always enforce collection access rules (`overrideAccess: false`).
+HTTP endpoints (`createHandler`, `createApiHandler`) and the admin always enforce collection, row and field access rules (`overrideAccess: false`).
 
 ## Next steps
 

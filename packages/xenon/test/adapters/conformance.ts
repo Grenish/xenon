@@ -503,6 +503,43 @@ export function runDatabaseAdapterConformance(name: string, factory: () => Promi
       expect((await db.findVersions!({ collection: "posts", documentId: "doc-2" })).totalDocs).toBe(1);
     });
 
+    test("API keys: create, find by hash, list newest first, update, revoke, delete; returned rows are copies", async () => {
+      const base = { prefix: "xe_abc1234", role: "editor", scopes: null, createdBy: "u-1", expiresAt: null };
+      const first = await db.createApiKey!({ ...base, name: "CI", hash: "h1" });
+      expect(first.id).toEqual(expect.any(String));
+      expect(first.createdAt).toBeInstanceOf(Date);
+      expect(first).toMatchObject({ name: "CI", hash: "h1", role: "editor", scopes: null, createdBy: "u-1", expiresAt: null, lastUsedAt: null, revokedAt: null });
+      await new Promise((r) => setTimeout(r, 5));
+      const expiresAt = new Date(Date.now() + 86_400_000);
+      const scopes = { collections: { posts: ["read" as const, "create" as const] }, globals: { site: ["read" as const] } };
+      const second = await db.createApiKey!({ ...base, name: "Agent", hash: "h2", role: "author", scopes, createdBy: null, expiresAt });
+      expect(second.scopes).toEqual(scopes);
+      expect(second.expiresAt?.toISOString()).toBe(expiresAt.toISOString());
+
+      await expect(db.createApiKey!({ ...base, name: "dupe", hash: "h1" })).rejects.toThrow();
+
+      expect((await db.findApiKeyByHash!("h2"))?.id).toBe(second.id);
+      expect(await db.findApiKeyByHash!("nope")).toBeNull();
+      expect((await db.listApiKeys!()).map((k) => k.name)).toEqual(["Agent", "CI"]);
+
+      const used = new Date();
+      const updated = await db.updateApiKey!(first.id, { lastUsedAt: used, name: "CI build" });
+      expect(updated?.name).toBe("CI build");
+      expect(updated?.lastUsedAt?.toISOString()).toBe(used.toISOString());
+      const revoked = await db.updateApiKey!(first.id, { revokedAt: used });
+      expect(revoked?.revokedAt).toBeInstanceOf(Date);
+      expect((await db.updateApiKey!(first.id, { revokedAt: null }))?.revokedAt).toBeNull();
+      expect(await db.updateApiKey!("missing", { name: "x" })).toBeNull();
+
+      const copy = (await db.findApiKeyByHash!("h2"))!;
+      (copy.scopes as { collections: Record<string, string[]> }).collections.posts!.push("delete");
+      expect((await db.findApiKeyByHash!("h2"))!.scopes).toEqual(scopes);
+
+      expect(await db.deleteApiKey!(first.id)).toBe(true);
+      expect(await db.deleteApiKey!(first.id)).toBe(false);
+      expect((await db.listApiKeys!()).map((k) => k.id)).toEqual([second.id]);
+    });
+
     test("full-text search matches tokens, prefixes, phrases, OR, negation, isolates drafts, and ranks by relevance", async () => {
       const rich = await create(
         { title: "PostgreSQL Full Text Search Guide", body: "PostgreSQL tsvector indexing guide" },

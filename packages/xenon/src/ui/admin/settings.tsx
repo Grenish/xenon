@@ -1,5 +1,5 @@
 "use client";
-import { RiCheckLine, RiComputerLine, RiLogoutBoxRLine, RiPaletteLine, RiSmartphoneLine, RiTeamLine, RiUserLine } from "@remixicon/react";
+import { RiCheckLine, RiComputerLine, RiKey2Line, RiLogoutBoxRLine, RiPaletteLine, RiSmartphoneLine, RiTeamLine, RiUserLine } from "@remixicon/react";
 import { type ComponentType, type FormEvent, type ReactNode, useState } from "react";
 import { toast } from "sonner";
 import {
@@ -24,19 +24,23 @@ import { AdminLink as Link } from "../shared/router";
 import { type AccountSession, adminRoutes, type SettingsTab } from "../shared/services";
 import { formatDate, initials, timeAgo } from "./format";
 import { type AdminTheme, useAdminRuntime } from "./runtime";
+import type { ApiKeyInfo } from "../../server/types";
+import { ApiKeysView } from "./api-keys";
 import { type TeamMember, UsersView } from "./users";
 
 type Icon = ComponentType<{ className?: string }>;
 
-const TABS: { id: SettingsTab; label: string; icon: Icon; adminOnly?: boolean }[] = [
+const TABS: { id: SettingsTab; label: string; icon: Icon; adminOnly?: boolean; needsApiKeys?: boolean }[] = [
   { id: "profile", label: "Profile & security", icon: RiUserLine },
   { id: "appearance", label: "Appearance", icon: RiPaletteLine },
   { id: "team", label: "Team", icon: RiTeamLine, adminOnly: true },
+  { id: "api-keys", label: "API keys", icon: RiKey2Line, adminOnly: true, needsApiKeys: true },
 ];
 
-export function SettingsView({ tab, users, sessions }: { tab: SettingsTab; users: TeamMember[]; sessions: AccountSession[] }) {
+export function SettingsView({ tab, users, sessions, apiKeys }: { tab: SettingsTab; users: TeamMember[]; sessions: AccountSession[]; apiKeys?: ApiKeyInfo[] }) {
   const { basePath, user } = useAdmin();
-  const tabs = TABS.filter((t) => !t.adminOnly || user.role === "admin");
+  const { apiKeys: canManageKeys } = useAdminRuntime();
+  const tabs = TABS.filter((t) => (!t.adminOnly || user.role === "admin") && (!t.needsApiKeys || canManageKeys));
   return (
     <div className="xe:flex xe:flex-col xe:gap-5">
       <header className="xe:flex xe:flex-col xe:gap-1">
@@ -59,7 +63,15 @@ export function SettingsView({ tab, users, sessions }: { tab: SettingsTab; users
         ))}
       </nav>
       <div className="xe:flex xe:min-w-0 xe:flex-col xe:pt-3">
-        {tab === "profile" ? <ProfileSettings sessions={sessions} /> : tab === "appearance" ? <AppearanceSettings /> : <UsersView users={users} />}
+        {tab === "profile" ? (
+          <ProfileSettings sessions={sessions} />
+        ) : tab === "appearance" ? (
+          <AppearanceSettings />
+        ) : tab === "api-keys" ? (
+          <ApiKeysView keys={apiKeys ?? []} />
+        ) : (
+          <UsersView users={users} />
+        )}
       </div>
     </div>
   );

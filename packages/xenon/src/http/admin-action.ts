@@ -1,6 +1,7 @@
 import { isXenonError, XenonError } from "../core/errors";
 import { getGlobal } from "../core/global";
-import type { AnyCollection, XenonConfig, XenonRole, XenonUser } from "../core/types";
+import { isKnownRole } from "../core/roles";
+import type { AnyCollection, ApiKeyScopes, XenonConfig, XenonRole, XenonUser } from "../core/types";
 import { type DocumentRecord, SlugConflictError, type Where } from "../adapters/types";
 import { resolveSecret, toRole } from "../auth";
 import { findGlobalRecord } from "../server/globals";
@@ -41,6 +42,10 @@ export type AdminActionInput =
   | { type: "users.setRole"; userId: string; role: XenonRole }
   | { type: "users.setPassword"; userId: string; password: string }
   | { type: "users.remove"; userId: string }
+  | { type: "apiKeys.list" }
+  | { type: "apiKeys.create"; name: string; role: XenonRole; scopes?: ApiKeyScopes | null; expiresAt?: string | null }
+  | { type: "apiKeys.revoke"; id: string }
+  | { type: "apiKeys.delete"; id: string }
   | { type: "account.update"; name: string }
   | { type: "account.changePassword"; currentPassword: string; newPassword: string }
   | { type: "account.sessions" }
@@ -256,8 +261,8 @@ function requireString(value: unknown, field: string, min = 1): string {
   return value.trim();
 }
 
-function requireRole(value: unknown): XenonRole {
-  if (value !== "admin" && value !== "editor") throw new XenonError("BAD_REQUEST", "Unknown role.");
+function requireRole(config: XenonConfig, value: unknown): XenonRole {
+  if (!isKnownRole(config, value)) throw new XenonError("BAD_REQUEST", "Unknown role.");
   return value;
 }
 
@@ -290,6 +295,7 @@ export async function listAllUsers(
   headers: Headers,
   pageSize = USER_LIST_PAGE_SIZE,
   maxUsers = USER_LIST_MAX,
+  config?: Pick<XenonConfig, "auth">,
 ): Promise<(AdminUserInfo & { createdAt: string })[]> {
   const step = Math.max(1, pageSize);
   const byId = new Map<string, AdminUserInfo & { createdAt: string }>();
@@ -308,7 +314,7 @@ export async function listAllUsers(
         id: u.id,
         email: u.email,
         name: u.name ?? null,
-        role: toRole(u.role),
+        role: toRole(u.role, config),
         createdAt: new Date(u.createdAt).toISOString(),
       });
     }
@@ -421,8 +427,10 @@ export async function dispatchAdminActionWithHeaders(
       throw new XenonError("FORBIDDEN", "Admin actions require a signed-in user session.");
     }
     const ctx = { user, overrideAccess: false } as const;
-    const requireAdmin = () => {
-      if (user.role !== "admin") throw new XenonError("FORBIDDEN", "Only admins can manage users.");
+    const requireAdmin = (what = "users") => {
+      if (user.role !== "admin") throw new XenonError("FORBIDDEN", `Only admins can manage ${what}.`);
+      // A key never manages the team or other keys (no privilege persistence through a leaked key).
+      if (user.apiKey) throw new XenonError("FORBIDDEN", `Managing ${what} requires a signed-in user session.`);
     };
     const collectionOf = (slug: string) => {
       const c = xenon.getCollection(slug);
@@ -627,6 +635,9 @@ export async function dispatchAdminActionWithHeaders(
         const users = await listAllUsers(
           api.listUsers! as Parameters<typeof listAllUsers>[0],
           headers,
+          undefined,
+          undefined,
+          config,
         );
         return { result: ok(users), headers: responseHeaders };
       }
@@ -638,7 +649,7 @@ export async function dispatchAdminActionWithHeaders(
             name: requireString(input.name, "name"),
             email: requireString(input.email, "email"),
             password: requireString(input.password, "password", 8),
-            role: requireRole(input.role),
+            role: requireRole(config, input.role),
           },
           headers,
         });
@@ -648,7 +659,7 @@ export async function dispatchAdminActionWithHeaders(
       case "users.setRole": {
         requireAdmin();
         if (input.userId === user.id) throw new XenonError("BAD_REQUEST", "You can't change your own role.");
-        await api.setRole!({ body: { userId: input.userId, role: requireRole(input.role) }, headers });
+        await api.setRole!({ body: { userId: input.userId, role: requireRole(config, input.role) as "admin" }, headers });
         return { result: ok(null), headers: responseHeaders };
       }
 
@@ -665,6 +676,34 @@ export async function dispatchAdminActionWithHeaders(
         requireAdmin();
         if (input.userId === user.id) throw new XenonError("BAD_REQUEST", "You can't remove your own account.");
         await api.removeUser!({ body: { userId: input.userId }, headers });
+        return { result: ok(null), headers: responseHeaders };
+      }
+
+      case "apiKeys.list": {
+        requireAdmin("API keys");
+        return { result: ok(await xenon.listApiKeys()), headers: responseHeaders };
+      }
+
+      case "apiKeys.create": {
+        requireAdmin("API keys");
+        const created = await xenon.createApiKey({
+          name: requireString(input.name, "name"),
+          role: requireRole(config, input.role),
+          scopes: input.scopes ?? null,
+          expiresAt: input.expiresAt ?? null,
+          user,
+        });
+        return { result: ok(created), headers: responseHeaders };
+      }
+
+      case "apiKeys.revoke": {
+        requireAdmin("API keys");
+        return { result: ok(await xenon.revokeApiKey(requireString(input.id, "id"))), headers: responseHeaders };
+      }
+
+      case "apiKeys.delete": {
+        requireAdmin("API keys");
+        await xenon.deleteApiKey(requireString(input.id, "id"));
         return { result: ok(null), headers: responseHeaders };
       }
 

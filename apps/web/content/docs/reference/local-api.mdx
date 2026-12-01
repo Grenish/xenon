@@ -123,7 +123,19 @@ const removed = await xenon.delete({
 
 All Local API methods accept an optional `overrideAccess` boolean parameter.
 
-In the Local API, `overrideAccess` defaults to `true` (server code is trusted). Setting `overrideAccess: false` enforces collection access functions against the provided `user` object.
+In the Local API, `overrideAccess` defaults to `true` (server code is trusted). Setting `overrideAccess: false` enforces collection, row-level and field-level access functions against the provided `user` object (see [Access control](/docs/concepts/access)).
+
+## API keys
+
+| Method | Returns | Notes |
+| --- | --- | --- |
+| `createApiKey({ name, role, scopes?, expiresAt?, user? })` | `{ key, apiKey }` | `key` is the only copy of the full key. |
+| `listApiKeys()` | `ApiKeyInfo[]` | Newest first; never includes the key or its hash. |
+| `revokeApiKey(id)` | `ApiKeyInfo` | Requests with the key fail from now on. |
+| `deleteApiKey(id)` | `void` | Removes it for good. |
+| `supportsApiKeys` | `boolean` | `true` when the database adapter stores keys. |
+
+These calls are trusted: gate them yourself. See [API keys](/docs/admin/editors#api-keys).
 
 ## Next steps
 

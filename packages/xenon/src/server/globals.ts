@@ -1,10 +1,13 @@
-import type { DatabaseAdapter, DocumentRecord } from "../adapters/types";
+import { matchesWhere } from "../adapters/match";
+import type { DatabaseAdapter, DocumentRecord, Where } from "../adapters/types";
 import { SlugConflictError, UpdateConflictError } from "../adapters/types";
 import { mergeUpdate, pruneToFields, withReadDefaults } from "../core/defaults";
 import { XenonError } from "../core/errors";
 import { type AnyGlobal, GLOBALS_COLLECTION, validateGlobalData } from "../core/global";
 import type { AnyCollection, XenonConfig } from "../core/types";
 import type { ValidationMode } from "../core/validation";
+import { denied, evaluateAccess } from "./access";
+import { deniedFields, hasFieldAccess, restoreDenied, stripFields } from "./field-access";
 import { applySelect, populateDocs, validatePopulate, validateSelect } from "./populate";
 import type { CallContext, XenonInstance } from "./types";
 
@@ -16,9 +19,12 @@ export interface GlobalRuntime {
   init: () => Promise<void>;
   requireDb: () => DatabaseAdapter;
   getCollection: (slug: string) => AnyCollection | undefined;
-  checkCollectionReadAccess: (collection: AnyCollection, ctx: CallContext, draft: boolean) => Promise<void>;
+  /** Throws when denied; returns a row-level filter for populated documents, if any. */
+  checkCollectionReadAccess: (collection: AnyCollection, ctx: CallContext, draft: boolean) => Promise<Where | null>;
   toCollectionDoc: (collection: AnyCollection, record: DocumentRecord, draft: boolean) => AnyDoc;
   notifyGlobal: (slug: string, id: string, op: "update" | "unpublish", draft: boolean) => Promise<void>;
+  /** `afterRead` hooks + field-level read access for a populated collection document. */
+  readCollectionDoc?: (collection: AnyCollection, doc: AnyDoc, ctx: CallContext, draft: boolean) => Promise<AnyDoc>;
 }
 
 /** Looks up the singleton row for a global in `xenon_documents` (`collection = "_xenon_globals"`, `slug`). */
@@ -74,19 +80,38 @@ export function createGlobalMethods(
     return g;
   }
 
-  async function checkGlobalAccess(global: AnyGlobal, op: "read" | "update", ctx: CallContext, draft = false) {
+  /**
+   * Global access for `op` (when `overrideAccess` is `false`). A `Where` result is checked against
+   * the stored global (working copy for drafts and updates); no match denies.
+   */
+  async function checkGlobalAccess(global: AnyGlobal, op: "read" | "update", ctx: CallContext, draft = false, record?: DocumentRecord | null) {
     if (ctx.overrideAccess !== false) return;
     const user = ctx.user ?? null;
     const fn = global.access?.[op];
-    const allowed = fn ? await fn({ user }) : op === "read" && !draft ? true : user !== null;
-    if (allowed && op === "read" && draft && !user) {
-      throw new XenonError("UNAUTHORIZED", "Sign in to read drafts.");
-    }
-    if (!allowed) {
-      throw user
-        ? new XenonError("FORBIDDEN", `You are not allowed to ${op} "${global.slug}".`)
-        : new XenonError("UNAUTHORIZED", "Authentication required.");
-    }
+    const doc = fn && record ? toGlobalDoc(global, record, true) : undefined;
+    const result = await evaluateAccess("globals", global.slug, fn, op, { user, ...(doc ? { doc } : {}) }, draft);
+    if (result === true) return;
+    const source = op === "read" && !draft ? "published" : "draft";
+    if (!record || !matchesWhere(record, result, source)) throw denied(user, op, global.slug);
+  }
+
+  /** Removes fields the user can't read (field-level access). */
+  async function readable(global: AnyGlobal, doc: AnyDoc, ctx: CallContext): Promise<AnyDoc> {
+    if (ctx.overrideAccess !== false || !hasFieldAccess(global.fields)) return doc;
+    const deniedSet = await deniedFields(global.fields, "read", { user: ctx.user ?? null, id: doc.id as string, doc });
+    return stripFields(global.fields, doc, deniedSet);
+  }
+
+  /** The merged update with fields the user may not update put back to their stored values. */
+  async function writable(global: AnyGlobal, ctx: CallContext, merged: AnyDoc, stored: AnyDoc, existing: DocumentRecord | null, patch: AnyDoc): Promise<AnyDoc> {
+    if (ctx.overrideAccess !== false || !hasFieldAccess(global.fields)) return merged;
+    const user = ctx.user ?? null;
+    const target = existing ? { id: existing.id, doc: toGlobalDoc(global, existing, true) } : {};
+    const [deniedSet, unreadable] = await Promise.all([
+      deniedFields(global.fields, "update", { user, ...target, data: patch }),
+      deniedFields(global.fields, "read", { user, ...target }),
+    ]);
+    return restoreDenied(global.fields, merged, stored, deniedSet, unreadable);
   }
 
   return {
@@ -94,21 +119,24 @@ export function createGlobalMethods(
       await rt.init();
       const global = requireGlobal(o.slug);
       const draft = o.draft === true;
-      await checkGlobalAccess(global, "read", o, draft);
+      const db = rt.requireDb();
+      const found = global.access?.read && o.overrideAccess === false ? await findGlobalRecord(db, global.slug) : undefined;
+      await checkGlobalAccess(global, "read", o, draft, found);
 
       const select = o.select !== undefined ? validateSelect(global, o.select) : undefined;
       const pop = o.populate !== undefined ? validatePopulate(global, o.populate, rt.getCollection) : undefined;
+      const filters = new Map<string, Where>();
       if (pop) {
         for (const target of pop.targets) {
-          await rt.checkCollectionReadAccess(target, o, draft);
+          const filter = await rt.checkCollectionReadAccess(target, o, draft);
+          if (filter) filters.set(target.slug, filter);
         }
       }
 
-      const db = rt.requireDb();
-      const record = await findGlobalRecord(db, global.slug);
+      const record = found !== undefined ? found : await findGlobalRecord(db, global.slug);
       if (!record || (!draft && record.status !== "published")) return null;
 
-      let doc = toGlobalDoc(global, record, draft);
+      let doc = await readable(global, toGlobalDoc(global, record, draft), o);
       if (pop?.spec) {
         await populateDocs({
           collection: global,
@@ -118,6 +146,8 @@ export function createGlobalMethods(
           db,
           getCollection: rt.getCollection,
           toDoc: rt.toCollectionDoc,
+          filters,
+          ...(rt.readCollectionDoc ? { afterRead: (c: AnyCollection, d: AnyDoc) => rt.readCollectionDoc!(c, d, o, draft) } : {}),
         });
       }
       if (select) {
@@ -129,7 +159,9 @@ export function createGlobalMethods(
     async updateGlobal(o) {
       await rt.init();
       const global = requireGlobal(o.slug);
-      await checkGlobalAccess(global, "update", o);
+      const db = rt.requireDb();
+      let existing = await findGlobalRecord(db, global.slug);
+      await checkGlobalAccess(global, "update", o, false, existing);
       if (typeof o.data !== "object" || o.data === null || Array.isArray(o.data)) {
         throw new XenonError("VALIDATION", "The submitted data is invalid.", [
           { path: [], message: "Expected an object" },
@@ -138,12 +170,11 @@ export function createGlobalMethods(
 
       const asDraft = global.drafts !== false && o.draft === true;
       const ifUpdatedAt = expectedVersion(o.expectedUpdatedAt);
-      const db = rt.requireDb();
-      let existing = await findGlobalRecord(db, global.slug);
 
       if (!existing) {
         if (ifUpdatedAt) throw staleError();
-        const data = validate(global, o.data, asDraft ? "draft" : "create");
+        const input = await writable(global, o, o.data as AnyDoc, {}, null, o.data as AnyDoc);
+        const data = validate(global, input, asDraft ? "draft" : "create");
         try {
           const created = await db.create({
             collection: GLOBALS_COLLECTION,
@@ -153,7 +184,7 @@ export function createGlobalMethods(
             draftData: asDraft ? data : null,
           });
           await rt.notifyGlobal(global.slug, created.id, "update", asDraft);
-          return toGlobalDoc(global, created, asDraft) as never;
+          return (await readable(global, toGlobalDoc(global, created, asDraft), o)) as never;
         } catch (err) {
           if (!(err instanceof SlugConflictError)) throw err;
           // Another concurrent first-time write created the singleton row first; re-read and merge into it.
@@ -164,7 +195,8 @@ export function createGlobalMethods(
 
       if (ifUpdatedAt && existing.updatedAt.getTime() !== ifUpdatedAt.getTime()) throw staleError();
       const working = existing.draftData ?? existing.data;
-      const merged = mergeUpdate(global.fields, pruneToFields(global.fields, working), o.data as AnyDoc);
+      const stored = pruneToFields(global.fields, working);
+      const merged = await writable(global, o, mergeUpdate(global.fields, stored, o.data as AnyDoc), stored, existing, o.data as AnyDoc);
       const data = validate(global, merged, asDraft ? "draft" : "create");
 
       let record: DocumentRecord | null;
@@ -183,18 +215,18 @@ export function createGlobalMethods(
       }
       if (!record) throw new XenonError("NOT_FOUND", `Global "${global.slug}" not found.`);
       await rt.notifyGlobal(global.slug, record.id, "update", asDraft);
-      return toGlobalDoc(global, record, asDraft) as never;
+      return (await readable(global, toGlobalDoc(global, record, asDraft), o)) as never;
     },
 
     async unpublishGlobal(o) {
       await rt.init();
       const global = requireGlobal(o.slug);
-      await checkGlobalAccess(global, "update", o);
+      const db = rt.requireDb();
+      const existing = await findGlobalRecord(db, global.slug);
+      await checkGlobalAccess(global, "update", o, false, existing);
       if (global.drafts === false) {
         throw new XenonError("BAD_REQUEST", `"${global.slug}" does not use drafts.`);
       }
-      const db = rt.requireDb();
-      const existing = await findGlobalRecord(db, global.slug);
       if (!existing) throw new XenonError("NOT_FOUND", `Global "${global.slug}" has not been saved yet.`);
       const record = await db.update(GLOBALS_COLLECTION, existing.id, {
         status: "draft",
@@ -202,7 +234,7 @@ export function createGlobalMethods(
       });
       if (!record) throw new XenonError("NOT_FOUND", `Global "${global.slug}" not found.`);
       await rt.notifyGlobal(global.slug, record.id, "unpublish", false);
-      return toGlobalDoc(global, record, true) as never;
+      return (await readable(global, toGlobalDoc(global, record, true), o)) as never;
     },
   };
 }

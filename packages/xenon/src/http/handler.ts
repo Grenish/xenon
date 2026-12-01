@@ -2,6 +2,8 @@ import { resolveSecret } from "../auth";
 import { isXenonError, XenonError } from "../core/errors";
 import { getGlobal, GLOBALS_COLLECTION } from "../core/global";
 import type { XenonConfig } from "../core/types";
+import { evaluateAccess } from "../server/access";
+import { hasFieldAccess } from "../server/field-access";
 import { populatesRestrictedCollection } from "../server/populate";
 import { defaultPresenceStore, verifyPresenceToken } from "../server/presence";
 import {
@@ -488,10 +490,14 @@ export async function handleApiSegments(
       if (restrictedFile) {
         noStoreOnError = true;
         const user = await xenon.getUser(request.headers);
-        if (!await owner.access!.read!({ user })) {
-          throw user
-            ? new XenonError("FORBIDDEN", `You are not allowed to read "${owner.slug}".`)
-            : new XenonError("UNAUTHORIZED", "Authentication required.");
+        const rule = await evaluateAccess("collections", owner.slug, owner.access!.read, "read", { user }, false);
+        if (rule !== true) {
+          // Row-level read access: the file is readable when its document is.
+          const url = config.storage?.getUrl(key);
+          const { docs } = url
+            ? await xenon.find({ collection: owner.slug, where: { url: { equals: url } }, limit: 1, user, overrideAccess: false })
+            : { docs: [] };
+          if (!docs.length) throw new XenonError("NOT_FOUND", "File not found.");
         }
       }
       const file = await xenon.readFile(key);
@@ -539,6 +545,7 @@ export async function handleApiSegments(
           const isPublic =
             !read.draft &&
             !global.access?.read &&
+            !hasFieldAccess(global.fields) &&
             !populatesRestrictedCollection(global, read.populate, lookup);
           if (!isPublic) noStoreOnError = true;
           const doc = await xenon.getGlobal({ ...shared, ...read });
@@ -609,6 +616,7 @@ export async function handleApiSegments(
             !parsed.draft &&
             !trash &&
             !collection.access?.read &&
+            !hasFieldAccess(collection.fields) &&
             !populatesRestrictedCollection(collection, parsed.populate, lookup);
           if (!isPublic) noStoreOnError = true;
           const result = await xenon.find({ ...shared, ...parsed, ...(trash ? { trash } : {}) });
@@ -618,6 +626,7 @@ export async function handleApiSegments(
         const isPublic =
           !read.draft &&
           !collection.access?.read &&
+          !hasFieldAccess(collection.fields) &&
           !populatesRestrictedCollection(collection, read.populate, lookup);
         if (!isPublic) noStoreOnError = true;
         const doc = await xenon.findById({ ...shared, id, ...read });

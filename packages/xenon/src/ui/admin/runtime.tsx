@@ -1,4 +1,5 @@
 "use client";
+import type { RoleOption } from "../../core/roles";
 import { createContext, type ReactNode, useCallback, useContext, useMemo } from "react";
 import type { AdminActionInput, AdminActionResult } from "../../http/admin-action";
 import type { AdminRouteData } from "../../http/admin-loader";
@@ -20,7 +21,16 @@ interface RuntimeValue {
   theme: AdminTheme;
   setTheme(theme: AdminTheme): void;
   presignedUploads: boolean;
+  /** Roles users and API keys can have (`admin`, `editor`, then `auth.roles`). */
+  roles: RoleOption[];
+  /** `true` when API keys can be managed (Settings → API keys). */
+  apiKeys: boolean;
 }
+
+const DEFAULT_ROLES: RoleOption[] = [
+  { id: "admin", label: "Admin", description: "Full access, including the team, API keys and settings." },
+  { id: "editor", label: "Editor", description: "Works on content." },
+];
 
 const RuntimeContext = createContext<RuntimeValue | null>(null);
 
@@ -106,11 +116,15 @@ export function AdminRuntimeProvider(props: {
   theme: AdminTheme;
   /** `true` when the configured storage adapter supports direct presigned uploads. */
   presignedUploads?: boolean;
+  roles?: RoleOption[];
+  apiKeys?: boolean;
   children: ReactNode;
 }) {
   const router = useAdminRouter();
   const theme = useAdminTheme(props.theme);
   const presignedUploads = props.presignedUploads === true;
+  const roles = props.roles ?? DEFAULT_ROLES;
+  const apiKeys = props.apiKeys === true;
   const action = useMemo<AdminAction>(
     () => props.action ?? createHttpAdminAction(props.apiPath),
     [props.action, props.apiPath],
@@ -133,8 +147,8 @@ export function AdminRuntimeProvider(props: {
   const setTheme = useCallback((next: AdminTheme) => themeStore.set(next), []);
 
   const value = useMemo<RuntimeValue>(
-    () => ({ basePath: props.basePath, apiPath: props.apiPath, action, run, theme, setTheme, presignedUploads }),
-    [props.basePath, props.apiPath, action, run, theme, setTheme, presignedUploads],
+    () => ({ basePath: props.basePath, apiPath: props.apiPath, action, run, theme, setTheme, presignedUploads, roles, apiKeys }),
+    [props.basePath, props.apiPath, action, run, theme, setTheme, presignedUploads, roles, apiKeys],
   );
   return <RuntimeContext.Provider value={value}>{props.children}</RuntimeContext.Provider>;
 }
