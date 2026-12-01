@@ -564,6 +564,8 @@ export interface XenonConfigInput<
   webhooks?: XenonWebhooksConfig;
   /** Editorial audit trail (#21). Enabled by default when a database adapter is configured; pass `false` to disable. */
   auditLog?: boolean | XenonAuditLogConfig;
+  /** Optional Streamable HTTP MCP server mounted at `{api}/{mcp.path}` (via `mcpServer()` from `xenon-cms/mcp`). */
+  mcp?: McpPlugin;
 }
 
 export interface XenonConfig<
@@ -1043,4 +1045,27 @@ export interface XenonAuditLogConfig {
   excludeCollections?: readonly string[];
   /** Store top-level changed field names in `meta.changedFields`. Default `true`. */
   trackChanges?: boolean;
+}
+
+/* -------------------------------------------------------------------------- */
+/*                             MCP server (#20)                               */
+/* -------------------------------------------------------------------------- */
+
+/** Context passed by `xenon-cms/http` to a mounted MCP plugin handler. */
+export interface McpPluginContext {
+  /** Active Xenon Local API instance (typed loosely here to avoid core → server circular imports). */
+  xenon: unknown;
+  /** Authenticated API-key user (`user.apiKey` is guaranteed to be set). */
+  user: XenonUser;
+}
+
+/**
+ * Pluggable Streamable HTTP MCP server mounted at `{api}/{path}` (created via `mcpServer()` from `xenon-cms/mcp`).
+ * Kept type-only in core so `xenon-cms/http` never imports `@modelcontextprotocol/server`.
+ */
+export interface McpPlugin {
+  /** Single route segment under `config.api.path`, e.g. `"mcp"` → `{api}/mcp`. */
+  readonly path: string;
+  /** Handle one authenticated MCP HTTP request. */
+  handle(request: Request, context: McpPluginContext): Promise<Response>;
 }
