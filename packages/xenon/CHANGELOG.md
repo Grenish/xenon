@@ -1,5 +1,22 @@
 # xenon-cms
 
+## 0.5.0
+
+### Minor Changes
+
+- 9fd2348: Cloudflare Workers support: the new `xenon-cms/cloudflare` export provides `createXenonWorker(config, { database: (env) => drizzle(...) })`. It creates a database client per request (Workers forbid sharing sockets across requests) while keeping schema setup and auth cached per isolate. Several fixes come with it:
+  
+  - Auth no longer generates random bytes when the module loads, which crashed Workers on startup.
+  - Mounted admin assets are no longer gzipped twice on Workers.
+  - The memory adapter now works when bundled by wrangler.
+  - Admin forms now use `method="post"`, so a submit before hydration no longer puts passwords in the URL.
+  - Rich-text `attrs` are now typed as JSON (`RichTextAttrs`), so documents pass serializability checks such as TanStack Start's `createServerFn`.
+- 739525f: Multi-framework host adapters & CLI templates:
+  - Added `xenon-cms/astro` (`createXenonAstro`) returning `{ api, admin, xenon }` Astro `APIRoute` handlers backed by `xenon-cms/http`.
+  - Added `xenon-cms/tanstack-start` (`createXenonTanStack`) returning `{ api, admin, xenon }` TanStack Start `server.handlers` maps.
+  - Added `xenon-cms init` auto-detection and scaffolding templates for `astro`, `tanstack-start`, `sveltekit`, `nuxt`, `hono`, and `express` alongside Next.js.
+- 8c28a3e: Mounted Admin SPA: `createAdminHandler(config)` in `xenon-cms/http` serves the full admin UI as a prebuilt single-page app (React bundled in) from any Web-standard host: Hono, Bun, Deno, Cloudflare Workers, SvelteKit, Nuxt, Express. Assets are content-hashed and load lazily, and the first route payload is inlined so the first paint needs no extra request. `xenon-cms/client` adds `AdminApp` and `AdminRouteView`, which the Next.js `AdminPage` now uses as well. `loadAdminData` accepts `apiPath`, and `createHistoryRouter` accepts `basePath` and `onNavigate`.
+
 ## 0.4.0
 
 ### Minor Changes
