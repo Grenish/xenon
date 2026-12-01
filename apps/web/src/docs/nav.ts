@@ -56,6 +56,7 @@ export const nav: NavSection[] = [
       { title: "Nuxt", slug: ["frameworks", "nuxt"] },
       { title: "Hono", slug: ["frameworks", "hono"] },
       { title: "Express", slug: ["frameworks", "express"] },
+      { title: "Cloudflare Workers", slug: ["frameworks", "cloudflare-workers"] },
     ],
   },
   {
