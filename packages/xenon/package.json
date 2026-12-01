@@ -92,6 +92,10 @@
       "types": "./dist/client.d.ts",
       "import": "./dist/client.js"
     },
+    "./cloudflare": {
+      "types": "./dist/cloudflare.d.ts",
+      "import": "./dist/cloudflare.js"
+    },
     "./admin-assets": {
       "types": "./dist/admin-assets.d.ts",
       "import": "./dist/admin-assets.js"

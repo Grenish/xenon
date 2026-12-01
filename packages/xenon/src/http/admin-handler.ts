@@ -176,7 +176,11 @@ async function assetResponse(request: Request, file: AdminAssetFile): Promise<Re
     }
   }
   headers.set("content-length", String(body.byteLength));
-  return new Response(body, { status: 200, headers });
+  // `encodeBody: "manual"` tells Cloudflare Workers the body is already encoded; without it workerd gzips it again.
+  // Other runtimes ignore the field.
+  const init: ResponseInit & { encodeBody?: "manual" | "automatic" } = { status: 200, headers };
+  if (headers.has("content-encoding")) init.encodeBody = "manual";
+  return new Response(body, init);
 }
 
 function plain(status: number, message: string, extra?: HeadersInit): Response {

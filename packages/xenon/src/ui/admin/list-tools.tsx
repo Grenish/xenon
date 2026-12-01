@@ -143,7 +143,7 @@ export function FilterMenu({ fields, filters, onChange }: { fields: readonly Cli
   return <Popover open={open} onOpenChange={setOpen}>
     <PopoverTrigger render={<Button type="button" variant="outline" size="sm" disabled={filters.length >= 10} />}><RiFilter3Line data-icon="inline-start" />Filter</PopoverTrigger>
     <PopoverContent align="start" className="xe:w-80 xe:p-3">
-      <form onSubmit={add} className="xe:flex xe:flex-col xe:gap-2">
+      <form method="post" onSubmit={add} className="xe:flex xe:flex-col xe:gap-2">
         <p className="xe:text-xs xe:font-medium xe:text-muted-foreground">Show only items where</p>
         <Select items={fieldItems} value={fieldName} onValueChange={(v) => pickField(v as string | null)}>
           <SelectTrigger aria-label="Field" className="xe:w-full"><SelectValue /></SelectTrigger>
@@ -224,7 +224,7 @@ export function ViewsMenu({ views, current, onApply, onSave, onDelete }: {
           </li>
         ))}
       </ul>
-      <form className="xe:mt-1.5 xe:flex xe:gap-1.5 xe:border-t xe:border-border xe:px-1 xe:pt-2 xe:pb-0.5"
+      <form method="post" className="xe:mt-1.5 xe:flex xe:gap-1.5 xe:border-t xe:border-border xe:px-1 xe:pt-2 xe:pb-0.5"
         onSubmit={(event) => { event.preventDefault(); const n = name.trim(); if (n) { onSave(n); setName(""); } }}>
         <Input aria-label="Name for the current view" maxLength={60} value={name} onChange={(e) => setName(e.target.value)} placeholder="Save current view as…" className="xe:h-7" />
         <Button type="submit" size="sm" disabled={!name.trim()}>Save</Button>

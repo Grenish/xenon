@@ -150,7 +150,7 @@ export function UsersView({ users }: { users: TeamMember[] }) {
 
       <Dialog open={inviteOpen} onOpenChange={setInviteOpen}>
         <DialogContent className="xe:sm:max-w-md">
-          <form onSubmit={create}>
+          <form method="post" onSubmit={create}>
             <DialogHeader>
               <DialogTitle>Add a team member</DialogTitle>
               <DialogDescription>They can sign in right away with the email and password you set.</DialogDescription>
@@ -202,7 +202,7 @@ export function UsersView({ users }: { users: TeamMember[] }) {
 
       <Dialog open={!!passwordFor} onOpenChange={(o) => !o && setPasswordFor(null)}>
         <DialogContent className="xe:sm:max-w-md">
-          <form onSubmit={setPassword}>
+          <form method="post" onSubmit={setPassword}>
             <DialogHeader>
               <DialogTitle>Set a new password</DialogTitle>
               <DialogDescription>For {passwordFor?.email}.</DialogDescription>

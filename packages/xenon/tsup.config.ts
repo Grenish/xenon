@@ -76,6 +76,7 @@ export default defineConfig([
       memory: "src/adapters/memory.ts",
       "storage/local": "src/storage/local.ts",
       "storage/s3": "src/storage/s3.ts",
+      cloudflare: "src/cloudflare/index.ts",
     },
     platform: "node",
     splitting: true,

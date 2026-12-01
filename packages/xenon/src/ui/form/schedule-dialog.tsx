@@ -75,7 +75,7 @@ export function ScheduleDialog({ collection, doc, dirty, open, onOpenChange, onS
 
   return <Dialog open={open} onOpenChange={(next) => { if (!pending) onOpenChange(next); }}>
     <DialogContent className="xe:sm:max-w-md">
-      <form onSubmit={(event) => void save(event)}>
+      <form method="post" onSubmit={(event) => void save(event)}>
         <DialogHeader>
           <DialogTitle>Schedule</DialogTitle>
           <DialogDescription>Publish or unpublish this {singular} automatically. Times are in your time zone.</DialogDescription>

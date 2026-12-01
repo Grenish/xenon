@@ -1,4 +1,3 @@
-import { memoryAdapter as betterAuthMemoryAdapter } from "better-auth/adapters/memory";
 import { getSchema } from "better-auth/db";
 import { compareStrings, compareValues, matchesOperators } from "./match";
 import { fallbackSearchText, scoreMemorySearch } from "./search";
@@ -278,6 +277,9 @@ export function memoryAdapter(): DatabaseAdapter {
     },
     async getAuthDatabase(options) {
       for (const model of Object.keys(getSchema(options))) authRows[model] ??= [];
+      // Dynamic, like better-auth's own import of it: a static import of this `sideEffects: false` module is
+      // dropped by esbuild (wrangler) when the module is also imported dynamically, leaving it undefined on Workers.
+      const { memoryAdapter: betterAuthMemoryAdapter } = await import("better-auth/adapters/memory");
       return betterAuthMemoryAdapter(authRows);
     },
   };
