@@ -6,6 +6,7 @@ import { XenonError, type XenonErrorCode } from "../../src/core/errors";
 import { roleOptions } from "../../src/core/roles";
 import type { AccessArgs, XenonUser } from "../../src/core/types";
 import { array, blocks, defineBlock, defineCollection, defineConfig, defineGlobal, group, relation, select, text } from "../../src/index";
+import { loadDashboard } from "../../src/http/dashboard-data";
 import { createXenon } from "../../src/server/xenon";
 
 const SECRET = "access-test-secret-abcdefghijklmnopqrstuvwxyz-0123456789";
@@ -151,6 +152,18 @@ describe("row-level access (#19)", () => {
     expect(typeof docs[1]!.author === "object" && docs[1]!.author !== null && "name" in docs[1]!.author).toBe(false);
     const all = await xenon.find({ collection: "posts", ...as(admin), sort: "title", populate: { author: true } });
     expect((all.docs[1]!.author as { name?: string }).name).toBe("Red");
+  });
+
+  test("the admin dashboard counts and lists only rows the user can read, without unreadable titles", async () => {
+    const { xenon, config } = setup();
+    await xenon.create({ collection: "posts", data: { title: "A1", owner: alice.id } });
+    await xenon.create({ collection: "posts", data: { title: "B1", owner: bob.id } });
+    await xenon.create({ collection: "posts", data: { title: "B2", owner: bob.id } });
+    const mine = await loadDashboard(xenon, config, alice);
+    expect(mine.collections.find((c) => c.slug === "posts")?.total).toBe(1);
+    expect(mine.recent.filter((d) => d.collection === "posts").map((d) => d.title)).toEqual(["A1"]);
+    const all = await loadDashboard(xenon, config, admin);
+    expect(all.collections.find((c) => c.slug === "posts")?.total).toBe(3);
   });
 
   test("trusted calls (no overrideAccess: false) skip every rule", async () => {
