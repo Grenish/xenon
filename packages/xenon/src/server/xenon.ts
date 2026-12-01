@@ -13,9 +13,11 @@ import type { HookBaseArgs, HookContext, HookOperation } from "../core/hooks";
 import type { AnyCollection, Field, XenonConfig, XenonUser } from "../core/types";
 import { UPLOAD_KEYS } from "../core/types";
 import { type ValidationMode, validateCollectionData } from "../core/validation";
-import { createGlobalMethods } from "./globals";
+import { emitCmsEvent, resolveCallSource, type CmsWriteEvent, type TaggedCallContext } from "./events";
+import { createGlobalMethods, type GlobalEventMeta } from "./globals";
 import { createScheduleMethods, isLive } from "./schedule";
 import { assertVersionSupport, createVersionMethods, RESTORE_VERSION, snapshotVersion } from "./versions";
+import { createPlatformMethods } from "./webhooks";
 import {
   hasHooks,
   MAX_HOOK_DEPTH,
@@ -458,6 +460,10 @@ export function createXenon<Cfg extends XenonConfig>(
     }
   }
 
+  async function emitEvent(event: CmsWriteEvent) {
+    await emitCmsEvent(config, config.db, event);
+  }
+
   function staleError(): XenonError {
     const message = "This document was saved by someone else after you opened it.";
     // `updatedAt` in the issue path tells clients "stale version" apart from a slug conflict.
@@ -492,7 +498,13 @@ export function createXenon<Cfg extends XenonConfig>(
    * Removes a document: to the trash (collections with `trash`, unless `permanent`), or for good.
    * Delete hooks and `onChange` run when it leaves the site, not again when a trashed one is purged.
    */
-  async function removeDocument(collection: AnyCollection, scope: OpScope, existing: DocumentRecord, permanent: boolean): Promise<AnyDoc> {
+  async function removeDocument(
+    collection: AnyCollection,
+    scope: OpScope,
+    existing: DocumentRecord,
+    permanent: boolean,
+    opts: { isPurge?: boolean; source?: CmsWriteEvent["source"] } = {},
+  ): Promise<AnyDoc> {
     const db = requireDb();
     const doc = toDoc(collection, existing, true);
     const leaving = !existing.deletedAt;
@@ -517,6 +529,20 @@ export function createXenon<Cfg extends XenonConfig>(
       await notify(collection.slug, existing.id, "delete");
       if (hasHooks(collection, "afterDelete")) await runEffectHooks(collection, "afterDelete", hookArgs);
     }
+    await emitEvent({
+      auditAction: opts.isPurge ? "purge" : "delete",
+      webhookEvents: opts.isPurge ? (leaving ? ["document.deleted", "document.purged"] : ["document.purged"]) : ["document.deleted"],
+      collection: collection.slug,
+      documentId: existing.id,
+      slug: existing.slug,
+      titleField: collection.admin?.useAsTitle,
+      status: existing.status,
+      user: scope.user,
+      source: opts.source ?? "local",
+      previousDoc: doc,
+      doc: null,
+      meta: { permanent },
+    });
     return afterRead(collection, doc, true, scope);
   }
 
@@ -560,11 +586,34 @@ export function createXenon<Cfg extends XenonConfig>(
     return modifiers.select ? read.map((d) => applySelect(d, modifiers.select!, modifiers.populate, true)) : read;
   }
 
-  async function notifyGlobal(slug: string, id: string, op: "update" | "unpublish", draft = false) {
+  async function notifyGlobal(
+    slug: string,
+    id: string,
+    op: "update" | "unpublish",
+    draft = false,
+    eventMeta?: GlobalEventMeta,
+  ) {
     try {
       await options.onChange?.({ collection: GLOBALS_COLLECTION, global: slug, id, op, draft });
     } catch (err) {
       console.warn("[xenon] onChange handler failed:", err);
+    }
+    if (eventMeta) {
+      await emitEvent({
+        auditAction: op === "unpublish" ? "unpublish" : draft ? "update" : "publish",
+        webhookEvents: op === "unpublish" ? ["global.unpublished"] : draft ? ["global.updated"] : ["global.published"],
+        collection: GLOBALS_COLLECTION,
+        global: slug,
+        documentId: id,
+        slug,
+        status: op === "unpublish" || draft ? "draft" : "published",
+        draft: op === "unpublish" ? true : draft,
+        user: eventMeta.user,
+        source: eventMeta.source,
+        previousDoc: eventMeta.previousDoc,
+        doc: eventMeta.doc,
+        meta: { global: slug, draft: op === "unpublish" ? true : draft },
+      });
     }
   }
 
@@ -601,12 +650,19 @@ export function createXenon<Cfg extends XenonConfig>(
     unpublish: (o) => api.unpublish(o as never),
   });
 
+  const platformMethods = createPlatformMethods({
+    config,
+    init,
+    requireDb,
+  });
+
   const api: XenonInstance<XenonConfig> = {
     config,
     init,
     ...globalMethods,
     ...versionMethods,
     ...scheduleMethods,
+    ...platformMethods,
 
     get supportsScheduling() {
       return typeof config.db?.findDue === "function";
@@ -710,6 +766,21 @@ export function createXenon<Cfg extends XenonConfig>(
       }
       await snapshotVersion(requireDb(), collection, record, asDraft ? "draft" : "publish", scope.user);
       await notify(collection.slug, record.id, "create", asDraft);
+      await emitEvent({
+        auditAction: "create",
+        webhookEvents: asDraft ? ["document.created"] : ["document.created", "document.published"],
+        collection: collection.slug,
+        documentId: record.id,
+        slug: record.slug,
+        titleField: collection.admin?.useAsTitle,
+        status: record.status,
+        draft: asDraft,
+        user: scope.user,
+        source: resolveCallSource(o as TaggedCallContext),
+        previousDoc: null,
+        doc: toDoc(collection, record, asDraft),
+        meta: { draft: asDraft, published: !asDraft },
+      });
       return (await finishWrite(collection, scope, record, { operation: "create", draft: asDraft, previousDoc: null })) as never;
     },
 
@@ -804,6 +875,29 @@ export function createXenon<Cfg extends XenonConfig>(
       const kind = (o as { [RESTORE_VERSION]?: boolean })[RESTORE_VERSION] ? "restore" : asDraft ? (o.autosave ? null : "draft") : "publish";
       if (kind) await snapshotVersion(requireDb(), collection, record, kind, scope.user);
       await notify(collection.slug, record.id, "update", asDraft);
+      if (o.autosave !== true) {
+        const isDrafts = draftsEnabled(collection);
+        const restored = Boolean((o as { [RESTORE_VERSION]?: boolean })[RESTORE_VERSION]);
+        await emitEvent({
+          auditAction: isDrafts && !asDraft ? "publish" : "update",
+          webhookEvents: !isDrafts
+            ? ["document.updated", "document.published"]
+            : asDraft
+              ? ["document.updated"]
+              : ["document.published"],
+          collection: collection.slug,
+          documentId: record.id,
+          slug: record.slug,
+          titleField: collection.admin?.useAsTitle,
+          status: record.status,
+          draft: asDraft,
+          user: scope.user,
+          source: resolveCallSource(o as TaggedCallContext),
+          previousDoc: originalDoc ?? toDoc(collection, existing, true),
+          doc: toDoc(collection, record, asDraft),
+          meta: { draft: asDraft, ...(restored ? { restoredVersion: true } : {}) },
+        });
+      }
       return (await finishWrite(collection, scope, record, { operation: "update", draft: asDraft, previousDoc: originalDoc })) as never;
     },
 
@@ -825,6 +919,21 @@ export function createXenon<Cfg extends XenonConfig>(
       });
       if (!record) throw new XenonError("NOT_FOUND", `Document "${o.id}" not found in "${collection.slug}".`);
       await notify(collection.slug, record.id, "unpublish");
+      await emitEvent({
+        auditAction: "unpublish",
+        webhookEvents: ["document.unpublished"],
+        collection: collection.slug,
+        documentId: record.id,
+        slug: record.slug,
+        titleField: collection.admin?.useAsTitle,
+        status: record.status,
+        draft: true,
+        user: scope.user,
+        source: resolveCallSource(o as TaggedCallContext),
+        previousDoc: previousDoc ?? toDoc(collection, existing, true),
+        doc: toDoc(collection, record, true),
+        meta: { draft: true },
+      });
       return (await finishWrite(collection, scope, record, { operation: "unpublish", draft: true, previousDoc })) as never;
     },
 
@@ -834,7 +943,10 @@ export function createXenon<Cfg extends XenonConfig>(
       const scope = scopeOf(o);
       await checkAccess(collection, "delete", o);
       const existing = await getRecord(collection, o.id);
-      return (await removeDocument(collection, scope, existing, collection.trash !== true)) as never;
+      return (await removeDocument(collection, scope, existing, collection.trash !== true, {
+        isPurge: false,
+        source: resolveCallSource(o as TaggedCallContext),
+      })) as never;
     },
 
     async purge(o) {
@@ -844,7 +956,10 @@ export function createXenon<Cfg extends XenonConfig>(
       await checkAccess(collection, "delete", o);
       const existing = await requireDb().findById(collection.slug, o.id);
       if (!existing) throw new XenonError("NOT_FOUND", `Document "${o.id}" not found in "${collection.slug}".`);
-      return (await removeDocument(collection, scope, existing, true)) as never;
+      return (await removeDocument(collection, scope, existing, true, {
+        isPurge: true,
+        source: resolveCallSource(o as TaggedCallContext),
+      })) as never;
     },
 
     async restore(o) {
@@ -858,6 +973,21 @@ export function createXenon<Cfg extends XenonConfig>(
       if (!record) throw new XenonError("NOT_FOUND", `Document "${o.id}" not found in "${collection.slug}".`);
       // Back on the site when it is published.
       await notify(collection.slug, record.id, "update", record.status !== "published");
+      await emitEvent({
+        auditAction: "restore",
+        webhookEvents: ["document.restored"],
+        collection: collection.slug,
+        documentId: record.id,
+        slug: record.slug,
+        titleField: collection.admin?.useAsTitle,
+        status: record.status,
+        draft: record.status !== "published",
+        user: scope.user,
+        source: resolveCallSource(o as TaggedCallContext),
+        previousDoc: null,
+        doc: toDoc(collection, record, true),
+        meta: { status: record.status },
+      });
       return (await finishWrite(collection, scope, record, { operation: "restore", draft: true, previousDoc: null })) as never;
     },
 
@@ -1088,6 +1218,24 @@ export function createXenon<Cfg extends XenonConfig>(
       }
       const operation = targetId === undefined ? "create" : "update";
       await notify(collection.slug, record.id, operation, false);
+      await emitEvent({
+        auditAction: operation,
+        webhookEvents:
+          operation === "create"
+            ? ["document.created", "document.published"]
+            : ["document.updated", "document.published"],
+        collection: collection.slug,
+        documentId: record.id,
+        slug: record.slug,
+        titleField: collection.admin?.useAsTitle,
+        status: record.status,
+        draft: false,
+        user: scope.user,
+        source: resolveCallSource(o as TaggedCallContext),
+        previousDoc,
+        doc: toDoc(collection, record, false),
+        meta: { draft: false, upload: true },
+      });
       return (await finishWrite(collection, scope, record, { operation, draft: false, previousDoc })) as never;
     },
   };

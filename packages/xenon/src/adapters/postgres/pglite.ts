@@ -5,6 +5,9 @@ import { mkdir, realpath } from "node:fs/promises";
 import { basename, dirname, resolve } from "node:path";
 import { cached, createDatabaseAdapter } from "./database";
 
+export { postgresPresence } from "./presence";
+export type { PostgresPresenceOptions, PostgresPresenceStore } from "./presence";
+
 export function pgliteAdapter({ dataDir }: { dataDir?: string } = {}) {
   // PGlite strips file:// before opening the native path. Other storage schemes
   // (memory://, idb://, etc.) must be passed to the driver verbatim.

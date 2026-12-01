@@ -3,12 +3,20 @@ import { SlugConflictError, UpdateConflictError } from "../adapters/types";
 import { mergeUpdate, pruneToFields, withReadDefaults } from "../core/defaults";
 import { XenonError } from "../core/errors";
 import { type AnyGlobal, GLOBALS_COLLECTION, validateGlobalData } from "../core/global";
-import type { AnyCollection, XenonConfig } from "../core/types";
+import type { AnyCollection, AuditSource, XenonConfig, XenonUser } from "../core/types";
 import type { ValidationMode } from "../core/validation";
+import { resolveCallSource, type TaggedCallContext } from "./events";
 import { applySelect, populateDocs, validatePopulate, validateSelect } from "./populate";
 import type { CallContext, XenonInstance } from "./types";
 
 type AnyDoc = Record<string, unknown>;
+
+export interface GlobalEventMeta {
+  user: XenonUser | null;
+  source: AuditSource;
+  doc: AnyDoc;
+  previousDoc: AnyDoc | null;
+}
 
 export interface GlobalRuntime {
   config: XenonConfig;
@@ -18,7 +26,7 @@ export interface GlobalRuntime {
   getCollection: (slug: string) => AnyCollection | undefined;
   checkCollectionReadAccess: (collection: AnyCollection, ctx: CallContext, draft: boolean) => Promise<void>;
   toCollectionDoc: (collection: AnyCollection, record: DocumentRecord, draft: boolean) => AnyDoc;
-  notifyGlobal: (slug: string, id: string, op: "update" | "unpublish", draft: boolean) => Promise<void>;
+  notifyGlobal: (slug: string, id: string, op: "update" | "unpublish", draft: boolean, eventMeta?: GlobalEventMeta) => Promise<void>;
 }
 
 /** Looks up the singleton row for a global in `xenon_documents` (`collection = "_xenon_globals"`, `slug`). */
@@ -152,8 +160,14 @@ export function createGlobalMethods(
             data: asDraft ? {} : data,
             draftData: asDraft ? data : null,
           });
-          await rt.notifyGlobal(global.slug, created.id, "update", asDraft);
-          return toGlobalDoc(global, created, asDraft) as never;
+          const doc = toGlobalDoc(global, created, asDraft);
+          await rt.notifyGlobal(global.slug, created.id, "update", asDraft, {
+            user: o.user ?? null,
+            source: resolveCallSource(o as TaggedCallContext),
+            doc,
+            previousDoc: null,
+          });
+          return doc as never;
         } catch (err) {
           if (!(err instanceof SlugConflictError)) throw err;
           // Another concurrent first-time write created the singleton row first; re-read and merge into it.
@@ -182,8 +196,14 @@ export function createGlobalMethods(
         throw err;
       }
       if (!record) throw new XenonError("NOT_FOUND", `Global "${global.slug}" not found.`);
-      await rt.notifyGlobal(global.slug, record.id, "update", asDraft);
-      return toGlobalDoc(global, record, asDraft) as never;
+      const doc = toGlobalDoc(global, record, asDraft);
+      await rt.notifyGlobal(global.slug, record.id, "update", asDraft, {
+        user: o.user ?? null,
+        source: resolveCallSource(o as TaggedCallContext),
+        doc,
+        previousDoc: toGlobalDoc(global, existing, true),
+      });
+      return doc as never;
     },
 
     async unpublishGlobal(o) {
@@ -201,8 +221,14 @@ export function createGlobalMethods(
         draftData: existing.draftData ?? existing.data,
       });
       if (!record) throw new XenonError("NOT_FOUND", `Global "${global.slug}" not found.`);
-      await rt.notifyGlobal(global.slug, record.id, "unpublish", false);
-      return toGlobalDoc(global, record, true) as never;
+      const doc = toGlobalDoc(global, record, true);
+      await rt.notifyGlobal(global.slug, record.id, "unpublish", false, {
+        user: o.user ?? null,
+        source: resolveCallSource(o as TaggedCallContext),
+        doc,
+        previousDoc: toGlobalDoc(global, existing, true),
+      });
+      return doc as never;
     },
   };
 }

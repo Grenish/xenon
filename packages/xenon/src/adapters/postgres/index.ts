@@ -3,6 +3,8 @@ import { drizzle } from "drizzle-orm/postgres-js";
 import { cached, createDatabaseAdapter } from "./database";
 
 export { xenonDocuments } from "./schema";
+export { postgresPresence } from "./presence";
+export type { PostgresPresenceOptions, PostgresPresenceStore } from "./presence";
 
 export interface PostgresAdapterOptions {
   connectionString: string;

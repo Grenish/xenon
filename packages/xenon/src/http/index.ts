@@ -66,15 +66,31 @@ export {
   verifyPreviewToken,
 } from "../server/preview";
 export type { CreatePreviewSessionArgs, PreviewSessionInfo, PreviewTokenPayload } from "../server/preview";
+export {
+  DEFAULT_WEBHOOK_TOLERANCE_SECONDS,
+  signWebhookPayload,
+  verifyWebhookSignature,
+  WEBHOOK_ATTEMPT_HEADER,
+  WEBHOOK_DELIVERY_HEADER,
+  WEBHOOK_EVENT_HEADER,
+  WEBHOOK_SIGNATURE_HEADER,
+} from "../core/webhook-signature";
+export type { SignedWebhookPayload, VerifyWebhookSignatureOptions } from "../core/webhook-signature";
 export type { ClientCollection, ClientField, ClientGlobal } from "../ui/shared/client-config";
 export type {
   AccountSession,
   ActionResult,
+  AdminAuditLogEntry,
+  AdminAuditLogPage,
+  AdminCreatedWebhook,
   AdminDoc,
   AdminListRow,
   AdminTeamMember,
   AdminTheme,
   AdminUserInfo,
+  AdminWebhookDelivery,
+  AdminWebhookDeliveryPage,
+  AdminWebhookEndpoint,
   DashboardCollection,
   DashboardData,
   DashboardDoc,

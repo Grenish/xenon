@@ -1,8 +1,9 @@
 import { isXenonError, XenonError } from "../core/errors";
 import { getGlobal } from "../core/global";
-import type { AnyCollection, XenonConfig, XenonRole, XenonUser } from "../core/types";
+import type { AnyCollection, AuditAction, WebhookDeliveryStatus, WebhookEvent, XenonConfig, XenonRole, XenonUser } from "../core/types";
 import { type DocumentRecord, SlugConflictError, type Where } from "../adapters/types";
 import { resolveSecret, toRole } from "../auth";
+import { CALL_SOURCE } from "../server/events";
 import { findGlobalRecord } from "../server/globals";
 import { signPresenceToken } from "../server/presence";
 import { createPreviewSession } from "../server/preview";
@@ -47,7 +48,16 @@ export type AdminActionInput =
   | { type: "account.revokeSession"; sessionId: string }
   | { type: "account.revokeOtherSessions" }
   | { type: "presence.token" }
-  | { type: "preview.url"; kind: "collection" | "global"; slug: string; id?: string; data?: Record<string, unknown>; docSlug?: string | null };
+  | { type: "preview.url"; kind: "collection" | "global"; slug: string; id?: string; data?: Record<string, unknown>; docSlug?: string | null }
+  | { type: "webhooks.list" }
+  | { type: "webhooks.create"; name: string; url: string; secret?: string; events: WebhookEvent[]; collections?: string[] | null; headers?: Record<string, string> | null; enabled?: boolean }
+  | { type: "webhooks.update"; id: string; name?: string; url?: string; events?: WebhookEvent[]; collections?: string[] | null; headers?: Record<string, string> | null; enabled?: boolean }
+  | { type: "webhooks.delete"; id: string }
+  | { type: "webhooks.rotateSecret"; id: string; secret?: string }
+  | { type: "webhooks.test"; id: string }
+  | { type: "webhooks.deliveries"; endpointId?: string; status?: WebhookDeliveryStatus; event?: WebhookEvent; page?: number; limit?: number }
+  | { type: "webhooks.retryDelivery"; deliveryId: string }
+  | { type: "audit.list"; collection?: string; documentId?: string; actorId?: string; action?: AuditAction; page?: number; limit?: number };
 
 export type AdminActionResult = ActionResult<unknown>;
 
@@ -420,9 +430,9 @@ export async function dispatchAdminActionWithHeaders(
     if (options.allowApiKey === false && user.id.startsWith("apikey:")) {
       throw new XenonError("FORBIDDEN", "Admin actions require a signed-in user session.");
     }
-    const ctx = { user, overrideAccess: false } as const;
-    const requireAdmin = () => {
-      if (user.role !== "admin") throw new XenonError("FORBIDDEN", "Only admins can manage users.");
+    const ctx = { user, overrideAccess: false, [CALL_SOURCE]: "admin" as const } as const;
+    const requireAdmin = (message = "Only admins can manage users.") => {
+      if (String(user.role) !== "admin") throw new XenonError("FORBIDDEN", message);
     };
     const collectionOf = (slug: string) => {
       const c = xenon.getCollection(slug);
@@ -713,6 +723,114 @@ export async function dispatchAdminActionWithHeaders(
       case "account.revokeOtherSessions": {
         await callAuth(api.revokeOtherSessions!, { headers });
         return { result: ok(null), headers: responseHeaders };
+      }
+
+      case "webhooks.list": {
+        requireAdmin("Only admins can manage webhooks.");
+        return { result: ok(await xenon.listWebhooks(ctx)), headers: responseHeaders };
+      }
+
+      case "webhooks.create": {
+        requireAdmin("Only admins can manage webhooks.");
+        return {
+          result: ok(
+            await xenon.createWebhook({
+              ...ctx,
+              name: input.name,
+              url: input.url,
+              secret: input.secret,
+              events: input.events,
+              collections: input.collections,
+              headers: input.headers,
+              enabled: input.enabled,
+            }),
+          ),
+          headers: responseHeaders,
+        };
+      }
+
+      case "webhooks.update": {
+        requireAdmin("Only admins can manage webhooks.");
+        return {
+          result: ok(
+            await xenon.updateWebhook({
+              ...ctx,
+              id: input.id,
+              name: input.name,
+              url: input.url,
+              events: input.events,
+              collections: input.collections,
+              headers: input.headers,
+              enabled: input.enabled,
+            }),
+          ),
+          headers: responseHeaders,
+        };
+      }
+
+      case "webhooks.delete": {
+        requireAdmin("Only admins can manage webhooks.");
+        return { result: ok(await xenon.deleteWebhook({ ...ctx, id: input.id })), headers: responseHeaders };
+      }
+
+      case "webhooks.rotateSecret": {
+        requireAdmin("Only admins can manage webhooks.");
+        return {
+          result: ok(await xenon.rotateWebhookSecret({ ...ctx, id: input.id, secret: input.secret })),
+          headers: responseHeaders,
+        };
+      }
+
+      case "webhooks.test": {
+        requireAdmin("Only admins can manage webhooks.");
+        return { result: ok(await xenon.testWebhook({ ...ctx, id: input.id })), headers: responseHeaders };
+      }
+
+      case "webhooks.deliveries": {
+        requireAdmin("Only admins can view webhook deliveries.");
+        const page = typeof input.page === "number" && Number.isInteger(input.page) && input.page > 0 ? input.page : 1;
+        const limit = typeof input.limit === "number" && Number.isInteger(input.limit) && input.limit > 0 ? input.limit : 20;
+        return {
+          result: ok(
+            await xenon.findWebhookDeliveries({
+              ...ctx,
+              endpointId: input.endpointId || undefined,
+              status: input.status || undefined,
+              event: input.event || undefined,
+              page,
+              limit,
+            }),
+          ),
+          headers: responseHeaders,
+        };
+      }
+
+      case "webhooks.retryDelivery": {
+        requireAdmin("Only admins can retry webhook deliveries.");
+        return {
+          result: ok(await xenon.retryWebhookDelivery({ ...ctx, id: input.deliveryId })),
+          headers: responseHeaders,
+        };
+      }
+
+      case "audit.list": {
+        requireAdmin("Only admins can view the audit log.");
+        const page = typeof input.page === "number" && Number.isInteger(input.page) && input.page > 0 ? input.page : 1;
+        const limit = typeof input.limit === "number" && Number.isInteger(input.limit) && input.limit > 0 ? input.limit : 25;
+        return {
+          result: ok(
+            await xenon.findAuditLogs({
+              ...ctx,
+              collection: input.collection || undefined,
+              documentId: input.documentId || undefined,
+              actorId: input.actorId || undefined,
+              action: input.action || undefined,
+              page,
+              limit,
+            }),
+          ),
+          headers: responseHeaders,
+        };
       }
 
       default:

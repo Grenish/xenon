@@ -1,5 +1,15 @@
 "use client";
-import { RiCheckLine, RiComputerLine, RiLogoutBoxRLine, RiPaletteLine, RiSmartphoneLine, RiTeamLine, RiUserLine } from "@remixicon/react";
+import {
+  RiCheckLine,
+  RiComputerLine,
+  RiHistoryLine,
+  RiLogoutBoxRLine,
+  RiPaletteLine,
+  RiSmartphoneLine,
+  RiTeamLine,
+  RiUserLine,
+  RiWebhookLine,
+} from "@remixicon/react";
 import { type ComponentType, type FormEvent, type ReactNode, useState } from "react";
 import { toast } from "sonner";
 import {
@@ -21,10 +31,19 @@ import { Spinner } from "../components/spinner";
 import { cn } from "../lib/utils";
 import { useAdmin } from "../shared/admin-context";
 import { AdminLink as Link } from "../shared/router";
-import { type AccountSession, adminRoutes, type SettingsTab } from "../shared/services";
+import {
+  type AccountSession,
+  type AdminAuditLogPage,
+  adminRoutes,
+  type AdminWebhookDeliveryPage,
+  type AdminWebhookEndpoint,
+  type SettingsTab,
+} from "../shared/services";
+import { AuditLogView } from "./audit-log";
 import { formatDate, initials, timeAgo } from "./format";
 import { type AdminTheme, useAdminRuntime } from "./runtime";
 import { type TeamMember, UsersView } from "./users";
+import { WebhooksView } from "./webhooks";
 
 type Icon = ComponentType<{ className?: string }>;
 
@@ -32,16 +51,33 @@ const TABS: { id: SettingsTab; label: string; icon: Icon; adminOnly?: boolean }[
   { id: "profile", label: "Profile & security", icon: RiUserLine },
   { id: "appearance", label: "Appearance", icon: RiPaletteLine },
   { id: "team", label: "Team", icon: RiTeamLine, adminOnly: true },
+  { id: "webhooks", label: "Webhooks", icon: RiWebhookLine, adminOnly: true },
+  { id: "audit", label: "Audit log", icon: RiHistoryLine, adminOnly: true },
 ];
 
-export function SettingsView({ tab, users, sessions }: { tab: SettingsTab; users: TeamMember[]; sessions: AccountSession[] }) {
+export function SettingsView({
+  tab,
+  users,
+  sessions,
+  webhooks = [],
+  webhookDeliveries = null,
+  auditLogs = null,
+}: {
+  tab: SettingsTab;
+  users: TeamMember[];
+  sessions: AccountSession[];
+  webhooks?: AdminWebhookEndpoint[];
+  webhookDeliveries?: AdminWebhookDeliveryPage | null;
+  auditLogs?: AdminAuditLogPage | null;
+}) {
   const { basePath, user } = useAdmin();
-  const tabs = TABS.filter((t) => !t.adminOnly || user.role === "admin");
+  const isAdmin = String(user.role) === "admin";
+  const tabs = TABS.filter((t) => !t.adminOnly || isAdmin);
   return (
     <div className="xe:flex xe:flex-col xe:gap-5">
       <header className="xe:flex xe:flex-col xe:gap-1">
         <h1 className="xe:text-[22px] xe:font-semibold xe:leading-tight xe:tracking-[-0.01em]">Settings</h1>
-        <p className="xe:text-sm xe:text-muted-foreground">Your profile, how the admin looks{user.role === "admin" ? ", and who can sign in" : ""}.</p>
+        <p className="xe:text-sm xe:text-muted-foreground">Your profile, how the admin looks{isAdmin ? ", and who can sign in" : ""}.</p>
       </header>
       <nav aria-label="Settings" className="xe:flex xe:gap-5 xe:overflow-x-auto xe:border-b xe:border-border">
         {tabs.map((t) => (
@@ -59,7 +95,17 @@ export function SettingsView({ tab, users, sessions }: { tab: SettingsTab; users
         ))}
       </nav>
       <div className="xe:flex xe:min-w-0 xe:flex-col xe:pt-3">
-        {tab === "profile" ? <ProfileSettings sessions={sessions} /> : tab === "appearance" ? <AppearanceSettings /> : <UsersView users={users} />}
+        {tab === "profile" ? (
+          <ProfileSettings sessions={sessions} />
+        ) : tab === "appearance" ? (
+          <AppearanceSettings />
+        ) : tab === "webhooks" ? (
+          <WebhooksView webhooks={webhooks} deliveries={webhookDeliveries} />
+        ) : tab === "audit" ? (
+          <AuditLogView initialPage={auditLogs} />
+        ) : (
+          <UsersView users={users} />
+        )}
       </div>
     </div>
   );

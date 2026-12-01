@@ -13,6 +13,7 @@
 import { safeEqual } from "../auth";
 import { XenonError } from "../core/errors";
 import type { XenonConfig } from "../core/types";
+import { CALL_SOURCE } from "../server/events";
 import type { XenonInstance } from "../server/types";
 import { PRIVATE_NO_STORE } from "./cache";
 
@@ -80,7 +81,7 @@ export async function handleEditorialRoute(
   helpers: { user: Awaited<ReturnType<XenonInstance["getUser"]>>; ifMatch?: string },
 ): Promise<Response> {
   const [collection, id, kind, versionId, action] = segments as [string, string, string, string?, string?];
-  const shared = { collection, id, user: helpers.user, overrideAccess: false };
+  const shared = { collection, id, user: helpers.user, overrideAccess: false, [CALL_SOURCE]: "api" as const };
   const params = new URL(request.url).searchParams;
   const method = request.method;
 
@@ -132,7 +133,12 @@ function cronSecret(config: XenonConfig): string | undefined {
   return config.cron?.secret || env?.XENON_CRON_SECRET || env?.CRON_SECRET || undefined;
 }
 
-/** `{api}/_cron/publish`: a cron secret bearer token, or an admin session / admin API key. */
+/**
+ * Cron endpoints (authenticated by `Authorization: Bearer <cron secret>`, or an admin session / admin API key):
+ * - `{api}/_cron/publish`: scheduled publishing only (unchanged).
+ * - `{api}/_cron/webhooks`: deliver due webhook retries + prune expired deliveries & audit logs.
+ * - `{api}/_cron`: combined tick running scheduled publishing, webhook retries, and retention pruning.
+ */
 export async function handleCronRoute(
   request: Request,
   segments: readonly string[],
@@ -141,7 +147,11 @@ export async function handleCronRoute(
   /** CSRF guard for cookie-authenticated POSTs. */
   requireTrustedOrigin: () => void,
 ): Promise<Response> {
-  if (segments.length !== 2 || segments[1] !== "publish" || (request.method !== "GET" && request.method !== "POST")) {
+  const sub = segments.length === 1 ? "all" : segments.length === 2 ? segments[1] : null;
+  if (
+    (sub !== "all" && sub !== "publish" && sub !== "webhooks") ||
+    (request.method !== "GET" && request.method !== "POST")
+  ) {
     throw new XenonError("NOT_FOUND", "Route not found.");
   }
   const secret = cronSecret(config);
@@ -150,8 +160,25 @@ export async function handleCronRoute(
   if (!bySecret) {
     const user = await xenon.getUser(request.headers);
     if (!user) throw new XenonError("UNAUTHORIZED", "Cron requests need `Authorization: Bearer <cron secret>`.");
-    if (user.role !== "admin") throw new XenonError("FORBIDDEN", "Only admins can run scheduled publishing.");
+    if (String(user.role) !== "admin") throw new XenonError("FORBIDDEN", "Only admins can run cron jobs.");
     if (request.method === "POST" && !bearer) requireTrustedOrigin();
   }
-  return json(await xenon.runScheduled());
+  if (sub === "publish") {
+    return json(await xenon.runScheduled());
+  }
+  if (sub === "webhooks") {
+    const webhooks = await xenon.deliverWebhooks();
+    const [webhookDeliveries, auditLogs] = await Promise.all([
+      xenon.pruneWebhookDeliveries(),
+      xenon.pruneAuditLogs(),
+    ]);
+    return json({ webhooks, pruned: { webhookDeliveries, auditLogs } });
+  }
+  const scheduled = xenon.supportsScheduling ? await xenon.runScheduled() : null;
+  const webhooks = await xenon.deliverWebhooks();
+  const [webhookDeliveries, auditLogs] = await Promise.all([
+    xenon.pruneWebhookDeliveries(),
+    xenon.pruneAuditLogs(),
+  ]);
+  return json({ scheduled, webhooks, pruned: { webhookDeliveries, auditLogs } });
 }

@@ -467,6 +467,10 @@ export interface XenonConfigInput<
    * variable Vercel Cron sends).
    */
   cron?: { secret?: string };
+  /** Signed HMAC-SHA256 webhooks with serverless-safe retries and a delivery log (#21). */
+  webhooks?: XenonWebhooksConfig;
+  /** Editorial audit trail (#21). Enabled by default when a database adapter is configured; pass `false` to disable. */
+  auditLog?: boolean | XenonAuditLogConfig;
 }
 
 export interface XenonConfig<
@@ -845,3 +849,105 @@ export type InferQueryCollectionType<Cfg, C extends AnyCollection, Sel = undefin
     >;
 
 export type * from "./hooks";
+
+/* -------------------------------------------------------------------------- */
+/*                       Webhooks & audit log (#21)                           */
+/* -------------------------------------------------------------------------- */
+
+export type WebhookEvent =
+  | "document.created"
+  | "document.updated"
+  | "document.published"
+  | "document.unpublished"
+  | "document.deleted"
+  | "document.restored"
+  | "document.purged"
+  | "global.updated"
+  | "global.published"
+  | "global.unpublished"
+  | "webhook.test"
+  | "*";
+
+export type WebhookDeliveryStatus = "pending" | "delivered" | "failed";
+
+export interface WebhookEndpointConfig {
+  /** Stable endpoint identifier (shown in delivery logs). Derived from `url` when omitted. */
+  id?: string;
+  /** Optional display label in the Admin UI. */
+  name?: string;
+  /** Destination URL. Must be public `https://` unless `allowPrivateUrls: true`. */
+  url: string;
+  /** Per-endpoint HMAC-SHA256 signing secret (falls back to `webhooks.secret`). */
+  secret?: string;
+  /** Subscribed event names. Default `["*"]`. */
+  events?: readonly WebhookEvent[];
+  /** Restrict to specific collection or global slugs. Omit or `["*"]` for all. */
+  collections?: readonly string[];
+  /** Additional static HTTP headers included on every delivery. */
+  headers?: Record<string, string>;
+  /** Pause deliveries without removing the endpoint. Default `true`. */
+  enabled?: boolean;
+}
+
+export interface XenonWebhooksConfig {
+  /** Code-defined webhook endpoints (shown read-only in Settings -> Webhooks). */
+  endpoints?: readonly WebhookEndpointConfig[];
+  /** Fallback HMAC-SHA256 signing secret for code-defined endpoints that omit `secret`. */
+  secret?: string;
+  /** Maximum total delivery attempts (1 initial + retries). Default `5`. */
+  maxAttempts?: number;
+  /** Per-attempt HTTP timeout in ms. Default `5_000`. */
+  timeoutMs?: number;
+  /**
+   * Delivery strategy on CMS writes:
+   * - `"inline"` (default): attempt 1 runs immediately inside the request (bounded by `timeoutMs`, never fails writes); retries run on `{api}/_cron/webhooks`.
+   * - `"queue"`: writes only persist a `pending` row; `{api}/_cron/webhooks` executes all attempts.
+   */
+  deliveryMode?: "inline" | "queue";
+  /** Days to keep finished/failed delivery log entries before cron pruning (`0` or `null` = keep forever). Default `30`. */
+  retentionDays?: number | null;
+  /** Allow loopback/private/HTTP URLs (local development and tests only). Default `false`. */
+  allowPrivateUrls?: boolean;
+  /** Custom `fetch` implementation (for tests or instrumentation). */
+  fetch?: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
+}
+
+export type AuditAction = "create" | "update" | "publish" | "unpublish" | "delete" | "restore" | "purge";
+
+export type AuditSource = "admin" | "api" | "local" | "cron";
+
+/** Actor recorded on audit logs and webhook payloads (`role` is `string` for custom-role compatibility). */
+export interface AuditActor {
+  id: string;
+  email: string;
+  name: string | null;
+  role: string;
+}
+
+export interface WebhookPayload {
+  /** Stable delivery id (matches `X-Xenon-Delivery`). */
+  id: string;
+  event: WebhookEvent;
+  /** ISO-8601 timestamp when the event was emitted. */
+  timestamp: string;
+  collection: string;
+  /** Global slug when `event` is `global.*`. */
+  global?: string;
+  documentId: string;
+  slug: string | null;
+  status?: DocumentStatus;
+  draft?: boolean;
+  actor: AuditActor | null;
+  data: Record<string, unknown> | null;
+}
+
+export interface XenonAuditLogConfig {
+  /** Toggle audit logging. Default `true`. */
+  enabled?: boolean;
+  /** Days to keep audit entries before cron pruning (`0` or `null` = keep forever). Default `90`. */
+  retentionDays?: number | null;
+  /** Collection slugs excluded from audit logging. */
+  excludeCollections?: readonly string[];
+  /** Store top-level changed field names in `meta.changedFields`. Default `true`. */
+  trackChanges?: boolean;
+}

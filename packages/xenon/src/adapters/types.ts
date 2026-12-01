@@ -3,7 +3,7 @@
  * the shared conformance suite in test/adapters/. Change only via the coordinator.
  */
 import type { BetterAuthOptions } from "better-auth";
-import type { DocumentStatus } from "../core/types";
+import type { AuditAction, AuditActor, AuditSource, DocumentStatus, WebhookDeliveryStatus, WebhookEvent } from "../core/types";
 
 /* -------------------------------------------------------------------------- */
 /*                                  Database                                  */
@@ -308,8 +308,144 @@ export interface DatabaseAdapter {
    */
   findDue?(args: FindDueArgs): Promise<DocumentRecord[]>;
 
+  /*
+   * Webhooks, delivery log, and audit log (#21). All optional so custom third-party database
+   * adapters remain backwards-compatible. Implemented by the Postgres and memory adapters.
+   */
+  listWebhooks?(): Promise<StoredWebhookRecord[]>;
+  findWebhookById?(id: string): Promise<StoredWebhookRecord | null>;
+  createWebhook?(input: CreateWebhookRecordInput): Promise<StoredWebhookRecord>;
+  updateWebhook?(id: string, input: UpdateWebhookRecordInput): Promise<StoredWebhookRecord | null>;
+  deleteWebhook?(id: string): Promise<boolean>;
+
+  createWebhookDelivery?(input: CreateWebhookDeliveryInput): Promise<WebhookDeliveryRecord>;
+  findWebhookDeliveries?(args: FindWebhookDeliveriesArgs): Promise<PaginatedResult<WebhookDeliveryRecord>>;
+  findWebhookDeliveryById?(id: string): Promise<WebhookDeliveryRecord | null>;
+  /**
+   * Atomically claim up to `limit` pending deliveries with `nextAttemptAt <= now`, advancing their
+   * `nextAttemptAt` by `leaseMs` so concurrent cron workers never deliver the same row twice.
+   */
+  claimDueWebhookDeliveries?(args: ClaimWebhookDeliveriesArgs): Promise<WebhookDeliveryRecord[]>;
+  updateWebhookDelivery?(id: string, input: UpdateWebhookDeliveryInput): Promise<WebhookDeliveryRecord | null>;
+  pruneWebhookDeliveries?(before: Date): Promise<number>;
+
+  createAuditLog?(input: CreateAuditLogInput): Promise<AuditLogRecord>;
+  findAuditLogs?(args: FindAuditLogsArgs): Promise<PaginatedResult<AuditLogRecord>>;
+  pruneAuditLogs?(before: Date): Promise<number>;
+
   /** Release connections (tests, scripts). */
   close?(): Promise<void>;
+}
+
+/* --------------------- Webhooks & audit log records (#21) --------------------- */
+
+/** A DB-managed webhook endpoint stored in `xenon_webhooks`. */
+export interface StoredWebhookRecord {
+  id: string;
+  name: string;
+  url: string;
+  /** Encrypted signing secret (`enc:v1:...`), never returned directly to clients. */
+  secretCiphertext: string;
+  /** Last 4 characters of the raw secret for masked display (`whsec_••••abcd`). */
+  secretHint: string;
+  events: WebhookEvent[];
+  collections: string[] | null;
+  headers: Record<string, string> | null;
+  enabled: boolean;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+export type CreateWebhookRecordInput = Omit<StoredWebhookRecord, "id" | "createdAt" | "updatedAt">;
+export type UpdateWebhookRecordInput = Partial<Omit<StoredWebhookRecord, "id" | "createdAt" | "updatedAt">>;
+
+/** A persisted webhook delivery row in `xenon_webhook_deliveries`. */
+export interface WebhookDeliveryRecord {
+  id: string;
+  endpointId: string;
+  endpointName: string | null;
+  endpointUrl: string;
+  event: WebhookEvent;
+  collection: string;
+  documentId: string;
+  payload: Record<string, unknown>;
+  status: WebhookDeliveryStatus;
+  attempts: number;
+  maxAttempts: number;
+  nextAttemptAt: Date | null;
+  lastAttemptAt: Date | null;
+  responseStatus: number | null;
+  responseBody: string | null;
+  error: string | null;
+  durationMs: number | null;
+  createdAt: Date;
+  deliveredAt: Date | null;
+}
+
+export interface CreateWebhookDeliveryInput {
+  id?: string;
+  endpointId: string;
+  endpointName?: string | null;
+  endpointUrl: string;
+  event: WebhookEvent;
+  collection: string;
+  documentId: string;
+  payload: Record<string, unknown>;
+  maxAttempts: number;
+  nextAttemptAt: Date;
+}
+
+export interface UpdateWebhookDeliveryInput {
+  status?: WebhookDeliveryStatus;
+  attempts?: number;
+  nextAttemptAt?: Date | null;
+  lastAttemptAt?: Date | null;
+  responseStatus?: number | null;
+  responseBody?: string | null;
+  error?: string | null;
+  durationMs?: number | null;
+  deliveredAt?: Date | null;
+}
+
+export interface FindWebhookDeliveriesArgs {
+  endpointId?: string;
+  status?: WebhookDeliveryStatus;
+  event?: WebhookEvent;
+  limit?: number;
+  page?: number;
+}
+
+export interface ClaimWebhookDeliveriesArgs {
+  now: Date;
+  limit: number;
+  leaseMs: number;
+}
+
+/** One editorial audit entry stored in `xenon_audit_logs`. */
+export interface AuditLogRecord {
+  id: string;
+  action: AuditAction;
+  collection: string;
+  documentId: string;
+  documentSlug: string | null;
+  documentTitle: string | null;
+  actor: AuditActor | null;
+  source: AuditSource;
+  meta: Record<string, unknown> | null;
+  createdAt: Date;
+}
+
+export type CreateAuditLogInput = Omit<AuditLogRecord, "id" | "createdAt"> & { createdAt?: Date };
+
+export interface FindAuditLogsArgs {
+  collection?: string;
+  documentId?: string;
+  actorId?: string;
+  action?: AuditAction;
+  from?: Date;
+  to?: Date;
+  limit?: number;
+  page?: number;
 }
 
 /* -------------------------------------------------------------------------- */

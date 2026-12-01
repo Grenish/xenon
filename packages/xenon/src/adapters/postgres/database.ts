@@ -23,6 +23,8 @@ import {
 } from "../types";
 import { fallbackSearchText } from "../search";
 import { authDDL, authDrizzleSchema } from "./auth-schema";
+import { createPostgresPlatformMethods } from "./platform";
+import { PLATFORM_DDL } from "./platform-schema";
 import { DOCUMENTS_DDL, xenonDocuments as t, xenonVersions as v } from "./schema";
 import { compileSearchFilter, compileSearchQuery, compileSearchRankOrder } from "./search";
 import { compileOrderBy, compileWhere, pgStringLiteral } from "./where";
@@ -276,6 +278,7 @@ export function createDatabaseAdapter(connect: () => Promise<Connection>): Datab
       baseInitPromise ??= (async () => {
         conn ??= await connect();
         await initializeSchema(conn.db, DOCUMENTS_DDL);
+        await initializeSchema(conn.db, PLATFORM_DDL);
       })().catch((err) => {
         baseInitPromise = null;
         throw err;
@@ -586,6 +589,8 @@ export function createDatabaseAdapter(connect: () => Promise<Connection>): Datab
       await initializeSchema(db(), authDDL(authOptions));
       return drizzleAdapter(db(), { provider: "pg", schema: authDrizzleSchema(authOptions) });
     },
+
+    ...createPostgresPlatformMethods(db),
 
     async close() {
       await conn?.close();

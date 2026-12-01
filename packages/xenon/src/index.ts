@@ -66,6 +66,16 @@ export type {
   LivePreviewUpdateMessage,
   SubscribeLivePreviewOptions,
 } from "./core/preview-protocol";
+export {
+  DEFAULT_WEBHOOK_TOLERANCE_SECONDS,
+  signWebhookPayload,
+  verifyWebhookSignature,
+  WEBHOOK_ATTEMPT_HEADER,
+  WEBHOOK_DELIVERY_HEADER,
+  WEBHOOK_EVENT_HEADER,
+  WEBHOOK_SIGNATURE_HEADER,
+} from "./core/webhook-signature";
+export type { SignedWebhookPayload, VerifyWebhookSignatureOptions } from "./core/webhook-signature";
 export type * from "./core/types";
 export type * from "./adapters/types";
 export { SlugConflictError, UniqueConflictError, UpdateConflictError } from "./adapters/types";

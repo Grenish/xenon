@@ -3,7 +3,15 @@
  * feature components (DocumentEditor, fields). Components get these through `useAdmin()`.
  * Isomorphic types only.
  */
-import type { DocumentStatus, XenonRole } from "../../core/types";
+import type {
+  AuditAction,
+  AuditActor,
+  AuditSource,
+  DocumentStatus,
+  WebhookDeliveryStatus,
+  WebhookEvent,
+  XenonRole,
+} from "../../core/types";
 import type { ValidationIssue } from "../../core/validation";
 import type { ClientCollection, ClientGlobal } from "./client-config";
 
@@ -204,7 +212,78 @@ export interface DashboardData {
   activity: { days: number; edited: string[]; created: string[] };
 }
 
-export type SettingsTab = "profile" | "appearance" | "team";
+export type SettingsTab = "profile" | "appearance" | "team" | "webhooks" | "audit";
+
+export interface AdminWebhookEndpoint {
+  id: string;
+  name: string;
+  url: string;
+  events: WebhookEvent[];
+  collections: string[] | null;
+  headers: Record<string, string> | null;
+  enabled: boolean;
+  source: "config" | "admin";
+  secretHint: string | null;
+  createdAt: string | null;
+  updatedAt: string | null;
+}
+
+export interface AdminCreatedWebhook extends AdminWebhookEndpoint {
+  secret: string;
+}
+
+export interface AdminWebhookDelivery {
+  id: string;
+  endpointId: string;
+  endpointName: string | null;
+  endpointUrl: string;
+  event: WebhookEvent;
+  collection: string;
+  documentId: string;
+  payload: Record<string, unknown>;
+  status: WebhookDeliveryStatus;
+  attempts: number;
+  maxAttempts: number;
+  nextAttemptAt: string | null;
+  lastAttemptAt: string | null;
+  responseStatus: number | null;
+  responseBody: string | null;
+  error: string | null;
+  durationMs: number | null;
+  createdAt: string;
+  deliveredAt: string | null;
+}
+
+export interface AdminWebhookDeliveryPage {
+  docs: AdminWebhookDelivery[];
+  totalDocs: number;
+  page: number;
+  totalPages: number;
+  hasNextPage: boolean;
+  hasPrevPage: boolean;
+}
+
+export interface AdminAuditLogEntry {
+  id: string;
+  action: AuditAction;
+  collection: string;
+  documentId: string;
+  documentSlug: string | null;
+  documentTitle: string | null;
+  actor: AuditActor | null;
+  source: AuditSource;
+  meta: Record<string, unknown> | null;
+  createdAt: string;
+}
+
+export interface AdminAuditLogPage {
+  docs: AdminAuditLogEntry[];
+  totalDocs: number;
+  page: number;
+  totalPages: number;
+  hasNextPage: boolean;
+  hasPrevPage: boolean;
+}
 
 /** A signed-in session of the current user (no token: revocation is resolved on the server by id). */
 export interface AccountSession {
