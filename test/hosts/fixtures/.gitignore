@@ -1,0 +1,6 @@
+.astro/
+.tanstack/
+.vite/
+bun.lock
+package-lock.json
+**/routeTree.gen.ts

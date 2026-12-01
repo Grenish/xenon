@@ -58,6 +58,25 @@ jobs:
           BASE_REF: ${{ github.base_ref }}
         run: bunx changeset status --since="origin/$BASE_REF" || echo "::notice::No changeset in this PR. Add one with 'bun run changeset' if it changes a published package."
 
+  host-conformance:
+    name: Host adapter conformance (Astro, TanStack Start)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    needs: check
+    env:
+      ASTRO_TELEMETRY_DISABLED: "1"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: .bun-version
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - run: bun install --frozen-lockfile
+      - run: bun run build
+      - run: bun run test:hosts
+
   bench:
     name: Benchmarks (informational)
     runs-on: ubuntu-latest

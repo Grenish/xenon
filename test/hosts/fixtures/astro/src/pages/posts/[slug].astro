@@ -1,0 +1,27 @@
+---
+import { renderRichTextToHtml } from "xenon-cms/html";
+import { xenon } from "../../lib/xenon";
+
+export const prerender = false;
+
+const slug = Astro.params.slug;
+const post = slug ? await xenon.xenon.findBySlug({ collection: "posts", slug }) : null;
+if (!post) {
+  return new Response("Not found", { status: 404 });
+}
+const bodyHtml = renderRichTextToHtml(post.body);
+---
+
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>{post.title}</title>
+  </head>
+  <body>
+    <article>
+      <h1>{post.title}</h1>
+      <div set:html={bodyHtml} />
+    </article>
+  </body>
+</html>
