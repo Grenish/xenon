@@ -23,6 +23,12 @@ export interface HostUnderTest {
    * When omitted, the suite renders the fetched document with `renderRichTextToHtml` itself.
    */
   postPagePath?: (slug: string) => string;
+  /**
+   * `"spa"` (default): the admin is `createAdminHandler` (HTML shell + hashed assets).
+   * `"next"`: the admin is the Next.js `AdminPage` (RSC); shell/asset checks are skipped and route payloads are read
+   * from `GET {api}/_admin/data` instead of the inlined JSON.
+   */
+  adminShell?: "spa" | "next";
 }
 
 // 1×1 transparent PNG.
@@ -86,8 +92,28 @@ export function runHostConformance(host: HostUnderTest): void {
     return JSON.parse(match![1]!);
   }
 
+  const spa = (host.adminShell ?? "spa") === "spa";
+
+  async function routeData(path: string): Promise<{ kind: string; shell?: { user: unknown } }> {
+    if (spa) {
+      const res = await send(path);
+      expect(res.status).toBe(200);
+      return inlinedPayload(await res.text()).data;
+    }
+    const res = await send(`${apiPath}/_admin/data?path=${encodeURIComponent(path)}`);
+    expect(res.status).toBe(200);
+    return (await res.json()) as { kind: string; shell?: { user: unknown } };
+  }
+
   describe(`host conformance: ${host.name}`, () => {
-    test("admin shell and hashed assets", async () => {
+    test.if(!spa)("Next.js admin page renders", async () => {
+      const page = await send(`${adminPath}/setup`, { cookies: false });
+      expect(page.status).toBe(200);
+      expect(await page.text()).toContain("xenon-admin");
+      expect((await routeData(adminPath)).kind).toBe("redirect");
+    });
+
+    test.if(spa)("admin shell and hashed assets", async () => {
       const root = await send(adminPath, { cookies: false });
       expect([302, 303, 307]).toContain(root.status);
       const location = root.headers.get("location")!;
@@ -158,11 +184,9 @@ export function runHostConformance(host: HostUnderTest): void {
       expect(login.status).toBe(200);
       expect(jar.header()).toContain("session_token");
 
-      const dashboard = await send(adminPath);
-      expect(dashboard.status).toBe(200);
-      const payload = inlinedPayload(await dashboard.text());
-      expect(payload.data.kind).toBe("dashboard");
-      expect(payload.data.shell?.user).toMatchObject({ email: "ada@example.com" });
+      const dashboard = await routeData(adminPath);
+      expect(dashboard.kind).toBe("dashboard");
+      expect(dashboard.shell?.user).toMatchObject({ email: "ada@example.com" });
 
       const data = await send(`${apiPath}/_admin/data?path=${encodeURIComponent(`${adminPath}/collections/posts`)}`);
       expect(data.status).toBe(200);
