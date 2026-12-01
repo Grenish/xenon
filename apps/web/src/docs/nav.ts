@@ -48,6 +48,17 @@ export const nav: NavSection[] = [
     ],
   },
   {
+    title: "Frameworks",
+    pages: [
+      { title: "Astro", slug: ["frameworks", "astro"] },
+      { title: "TanStack Start", slug: ["frameworks", "tanstack-start"] },
+      { title: "SvelteKit", slug: ["frameworks", "sveltekit"] },
+      { title: "Nuxt", slug: ["frameworks", "nuxt"] },
+      { title: "Hono", slug: ["frameworks", "hono"] },
+      { title: "Express", slug: ["frameworks", "express"] },
+    ],
+  },
+  {
     title: "Reference",
     pages: [
       { title: "Field helpers", slug: ["reference", "fields"] },

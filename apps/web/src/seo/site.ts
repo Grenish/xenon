@@ -2,8 +2,8 @@ import type { Metadata } from "next";
 
 export const origin = "https://xenon.grenishrai.pro";
 export const repository = "https://github.com/Grenish/xenon";
-export const homeTitle = "Xenon — Open-source headless CMS for Next.js";
-export const summary = "Xenon is a code-first headless CMS for Next.js. Define collections in TypeScript, edit content in a built-in admin, and keep your data in PostgreSQL or PGlite.";
+export const homeTitle = "Xenon — Open-source, framework-agnostic headless CMS";
+export const summary = "Xenon is a code-first, framework-agnostic headless CMS. Define collections in TypeScript, edit content in a built-in admin, and keep your data in PostgreSQL or PGlite.";
 
 export function absolute(path: string) {
   return new URL(path, origin).href;

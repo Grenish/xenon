@@ -1,0 +1,103 @@
+---
+title: SvelteKit
+description: Run Xenon's API, mounted Admin SPA, and zero-React rich text renderer inside SvelteKit.
+---
+
+## Overview
+
+SvelteKit speaks standard Web `Request` and `Response` objects natively, so Xenon mounts directly with `xenon-cms/http` — no React dependency in your SvelteKit app and no separate CMS process.
+
+You can scaffold the files automatically:
+
+```bash
+npx xenon-cms init --framework sveltekit
+```
+
+## Create the server module
+
+Place your Xenon config and handlers inside `src/lib/server/` so SvelteKit guarantees server-only code never leaks into client bundles:
+
+```ts title="src/lib/server/xenon.ts"
+import { createAdminHandler, createHandler, getHttpXenon } from "xenon-cms/http";
+import config from "./xenon.config";
+
+export const xenon = getHttpXenon(config);
+export const apiHandler = createHandler(config, { xenon });
+export const adminHandler = createAdminHandler(config, { xenon });
+```
+
+## Mount the API and Admin SPA
+
+Create two rest-parameter `+server.ts` routes. In SvelteKit, `[...path]` matches zero or more segments, so `/admin` and `/admin/collections/posts` both route cleanly:
+
+```ts title="src/routes/api/xenon/[...path]/+server.ts"
+import type { RequestHandler } from "./$types";
+import { apiHandler } from "$lib/server/xenon";
+
+const handle: RequestHandler = ({ request }) => apiHandler(request);
+
+export const GET = handle;
+export const POST = handle;
+export const PATCH = handle;
+export const PUT = handle;
+export const DELETE = handle;
+export const fallback = handle;
+```
+
+```ts title="src/routes/admin/[...path]/+server.ts"
+import type { RequestHandler } from "./$types";
+import { adminHandler } from "$lib/server/xenon";
+
+const handle: RequestHandler = ({ request }) => adminHandler(request);
+
+export const GET = handle;
+export const fallback = handle;
+```
+
+## Query and render rich text
+
+Load documents in `+page.server.ts` and convert rich text to sanitized HTML with `xenon-cms/html`:
+
+```ts title="src/routes/posts/[slug]/+page.server.ts"
+import { error } from "@sveltejs/kit";
+import { isPreviewRequest } from "xenon-cms/http";
+import { renderRichTextToHtml } from "xenon-cms/html";
+import config from "$lib/server/xenon.config";
+import { xenon } from "$lib/server/xenon";
+import type { PageServerLoad } from "./$types";
+
+export const load: PageServerLoad = async ({ params, request }) => {
+  const draft = await isPreviewRequest(config, request);
+  const post = await xenon.findBySlug({ collection: "posts", slug: params.slug, draft });
+  if (!post) error(404, "Post not found");
+
+  return {
+    title: post.title,
+    bodyHtml: renderRichTextToHtml(post.body),
+  };
+};
+```
+
+```svelte title="src/routes/posts/[slug]/+page.svelte"
+<script lang="ts">
+  let { data } = $props();
+</script>
+
+<article>
+  <h1>{data.title}</h1>
+  {@html data.bodyHtml}
+</article>
+```
+
+## PGlite in Vite
+
+If you use embedded PGlite locally, add `ssr: { external: ["@electric-sql/pglite"] }` in `vite.config.ts` so Vite keeps PGlite's WASM files intact.
+
+## Next steps
+
+<Cards>
+
+  <Card href="/docs/frameworks/nuxt" title="Nuxt" />
+  <Card href="/docs/guides/rest-api" title="Using the REST API" />
+
+</Cards>

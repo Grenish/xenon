@@ -1,0 +1,119 @@
+---
+title: TanStack Start
+description: Mount Xenon's REST API and Admin SPA in TanStack Start using xenon-cms/tanstack-start server route handlers.
+---
+
+## Overview
+
+The `xenon-cms/tanstack-start` adapter exposes `server.handlers` maps for TanStack Start file routes alongside a shared typed `XenonInstance` for server functions and route loaders.
+
+You can scaffold the routes automatically:
+
+```bash
+npx xenon-cms init --framework tanstack-start
+```
+
+## Install dependencies
+
+```bash
+npm install xenon-cms @electric-sql/pglite
+```
+
+Switch `@electric-sql/pglite` to `postgres` when connecting to a hosted PostgreSQL database.
+
+## Wire the adapter
+
+Create a shared server module exporting `createXenonTanStack(config)`:
+
+```ts title="src/lib/xenon.ts"
+import config from "../xenon.config";
+import { createXenonTanStack } from "xenon-cms/tanstack-start";
+
+export const xenon = createXenonTanStack(config);
+```
+
+Mount the API and Admin SPA using splat (`$`) server routes. TanStack Router matches both the base path (`/admin`) and all nested paths (`/admin/**`) with a single `$.ts` route file:
+
+```ts title="src/routes/api/xenon/$.ts"
+import { createFileRoute } from "@tanstack/react-router";
+import { xenon } from "../../../lib/xenon";
+
+export const Route = createFileRoute("/api/xenon/$")({
+  server: {
+    handlers: xenon.api,
+  },
+});
+```
+
+```ts title="src/routes/admin/$.ts"
+import { createFileRoute } from "@tanstack/react-router";
+import { xenon } from "../../lib/xenon";
+
+export const Route = createFileRoute("/admin/$")({
+  server: {
+    handlers: xenon.admin,
+  },
+});
+```
+
+## Query and render content
+
+Query collections inside a TanStack Start server function and render rich text with either `<RichText>` from `xenon-cms/react` or `renderRichTextToHtml` from `xenon-cms/html`:
+
+```tsx title="src/routes/posts/$slug.tsx"
+import { createFileRoute, notFound } from "@tanstack/react-router";
+import { createServerFn } from "@tanstack/react-start";
+import { RichText } from "xenon-cms/react";
+import { xenon } from "../../lib/xenon";
+
+const getPost = createServerFn({ method: "GET" })
+  .inputValidator((slug: string) => slug)
+  .handler(async ({ data: slug }) => {
+    return xenon.xenon.findBySlug({ collection: "posts", slug });
+  });
+
+export const Route = createFileRoute("/posts/$slug")({
+  loader: async ({ params }) => {
+    const post = await getPost({ data: params.slug });
+    if (!post) throw notFound();
+    return post;
+  },
+  component: PostPage,
+});
+
+function PostPage() {
+  const post = Route.useLoaderData();
+  return (
+    <article>
+      <h1>{post.title}</h1>
+      <RichText value={post.body} />
+    </article>
+  );
+}
+```
+
+## Vite configuration for PGlite
+
+When using embedded PGlite in development, mark `@electric-sql/pglite` as external for SSR so Vite does not rewrite its WASM asset URLs:
+
+```ts title="vite.config.ts"
+import { tanstackStart } from "@tanstack/react-start/plugin/vite";
+import viteReact from "@vitejs/plugin-react";
+import { defineConfig } from "vite";
+
+export default defineConfig({
+  plugins: [tanstackStart(), viteReact()],
+  ssr: {
+    external: ["@electric-sql/pglite"],
+  },
+});
+```
+
+## Next steps
+
+<Cards>
+
+  <Card href="/docs/frameworks/astro" title="Astro" />
+  <Card href="/docs/guides/querying" title="Querying content" />
+
+</Cards>

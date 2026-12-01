@@ -1,0 +1,106 @@
+---
+title: Express
+description: Mount Xenon's REST API and Admin SPA in an Express application with a lightweight Web Request/Response bridge.
+---
+
+## Overview
+
+Express uses Node.js `IncomingMessage` and `ServerResponse` objects rather than Web Standard `Request` and `Response`. A small streaming middleware bridges Express directly to `createHandler` and `createAdminHandler` with zero extra dependencies.
+
+You can scaffold the config and Express bridge automatically:
+
+```bash
+npx xenon-cms init --framework express
+```
+
+## Create the Express middleware
+
+```ts title="src/xenon.ts"
+import { Readable } from "node:stream";
+import type { Express, RequestHandler } from "express";
+import { createAdminHandler, createHandler, getHttpXenon, type XenonHttpHandler } from "xenon-cms/http";
+import config from "./xenon.config";
+
+export const xenon = getHttpXenon(config);
+export const apiHandler = createHandler(config, { xenon });
+export const adminHandler = createAdminHandler(config, { xenon });
+
+function toExpressMiddleware(handler: XenonHttpHandler): RequestHandler {
+  return async (req, res, next) => {
+    try {
+      const url = new URL(req.originalUrl, `${req.protocol}://${req.get("host")}`);
+      const headers = new Headers();
+      for (const [key, value] of Object.entries(req.headers)) {
+        if (value === undefined) continue;
+        if (Array.isArray(value)) {
+          for (const entry of value) headers.append(key, entry);
+        } else {
+          headers.set(key, value);
+        }
+      }
+
+      const hasBody = req.method !== "GET" && req.method !== "HEAD";
+      const init: RequestInit & { duplex?: "half" } = { method: req.method, headers };
+      if (hasBody) {
+        init.body = Readable.toWeb(req) as unknown as BodyInit;
+        init.duplex = "half";
+      }
+
+      const response = await handler(new Request(url, init));
+      res.status(response.status);
+      for (const cookie of response.headers.getSetCookie()) {
+        res.append("set-cookie", cookie);
+      }
+      response.headers.forEach((value, key) => {
+        if (key.toLowerCase() === "set-cookie") return;
+        res.setHeader(key, value);
+      });
+
+      res.end(response.body ? Buffer.from(await response.arrayBuffer()) : undefined);
+    } catch (error) {
+      next(error);
+    }
+  };
+}
+
+export function mountXenon(app: Express): void {
+  app.use(config.api.path, toExpressMiddleware(apiHandler));
+  app.use(config.admin.path, toExpressMiddleware(adminHandler));
+}
+```
+
+## Mount before body parsers
+
+Register `mountXenon(app)` **before** `express.json()` or `express.urlencoded()`. Body parsers consume the request stream, which prevents Xenon from parsing JSON payloads and multipart file uploads:
+
+```ts title="src/server.ts"
+import express from "express";
+import { renderRichTextToHtml } from "xenon-cms/html";
+import { mountXenon, xenon } from "./xenon";
+
+const app = express();
+
+// Mount Xenon before express.json() so request bodies stream intact.
+mountXenon(app);
+
+app.use(express.json());
+
+app.get("/posts/:slug", async (req, res) => {
+  const post = await xenon.findBySlug({ collection: "posts", slug: req.params.slug });
+  if (!post) return res.status(404).send("Not found");
+  res.type("html").send(`<article><h1>${post.title}</h1>${renderRichTextToHtml(post.body)}</article>`);
+});
+
+app.listen(3000);
+```
+
+If Express runs behind a reverse proxy, set `app.set("trust proxy", true)` so `req.protocol` and `req.get("host")` match your public origin for cookie-authenticated Origin checks.
+
+## Next steps
+
+<Cards>
+
+  <Card href="/docs/frameworks/hono" title="Hono" />
+  <Card href="/docs/guides/deploying" title="Deploying" />
+
+</Cards>

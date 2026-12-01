@@ -169,8 +169,8 @@ export default function Home() {
 
           <div className="hero-after mt-auto flex items-end justify-between gap-10 pt-16 max-md:flex-col max-md:items-stretch">
             <p className="max-w-[38ch] text-statement text-paper">
-              An open-source CMS for Next.js. Content described in TypeScript, a calm admin for editors, all on your own
-              Postgres.
+              An open-source, framework-agnostic CMS. Content described in TypeScript, a calm admin for editors, all on
+              your own Postgres.
             </p>
             <a className="btn btn--paper" href="#start">
               Get started

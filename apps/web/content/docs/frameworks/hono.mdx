@@ -1,0 +1,58 @@
+---
+title: Hono
+description: Run Xenon on Hono across Bun, Node.js, Deno, and Cloudflare Workers with createHandler and createAdminHandler.
+---
+
+## Overview
+
+Hono uses Web Standard `Request` and `Response` primitives directly, making it a three-line mount for both Xenon's REST/Auth API and its prebuilt Admin SPA across Bun, Node.js, Deno, and Cloudflare Workers.
+
+You can scaffold the config and mount helper automatically:
+
+```bash
+npx xenon-cms init --framework hono
+```
+
+## Mount Xenon on a Hono app
+
+```ts title="src/index.ts"
+import { Hono } from "hono";
+import { createAdminHandler, createHandler, getHttpXenon } from "xenon-cms/http";
+import { renderRichTextToHtml } from "xenon-cms/html";
+import config from "./xenon.config";
+
+const xenon = getHttpXenon(config);
+const apiHandler = createHandler(config, { xenon });
+const adminHandler = createAdminHandler(config, { xenon });
+
+const app = new Hono();
+
+app.all("/api/xenon", (c) => apiHandler(c.req.raw));
+app.all("/api/xenon/*", (c) => apiHandler(c.req.raw));
+
+app.all("/admin", (c) => adminHandler(c.req.raw));
+app.all("/admin/*", (c) => adminHandler(c.req.raw));
+
+app.get("/posts/:slug", async (c) => {
+  const post = await xenon.findBySlug({ collection: "posts", slug: c.req.param("slug") });
+  if (!post) return c.text("Not found", 404);
+  return c.html(`<article><h1>${post.title}</h1>${renderRichTextToHtml(post.body)}</article>`);
+});
+
+export default app;
+```
+
+## Edge and Cloudflare Workers notes
+
+- `xenon-cms/http` and `createAdminHandler` use Web Standard APIs with no `node:fs` requirement. The Admin SPA assets load lazily on the first admin request, so API-only Workers never pull the Admin UI bundle into memory.
+- On Cloudflare Workers, pair `xenon-cms/drizzle` (with Neon or Hyperdrive) and `S3StorageAdapter` (Cloudflare R2) instead of embedded PGlite or local disk storage.
+- If you mount Xenon inside a Hono sub-router that strips its mount prefix before forwarding requests, pass `basePath: ""` to `createHandler` or `createAdminHandler`.
+
+## Next steps
+
+<Cards>
+
+  <Card href="/docs/frameworks/express" title="Express" />
+  <Card href="/docs/guides/storage-s3" title="S3-compatible storage" />
+
+</Cards>

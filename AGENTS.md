@@ -1,6 +1,6 @@
 # XenonCMS — Agent Guide
 
-XenonCMS (`xenon-cms`) is a lightweight, code-first, Next.js-native headless CMS.
+XenonCMS (`xenon-cms`) is a lightweight, code-first, framework-agnostic headless CMS for TypeScript.
 Bun workspace monorepo:
 
 - `packages/xenon` — the publishable npm package `xenon-cms` (built with tsup, ESM only).

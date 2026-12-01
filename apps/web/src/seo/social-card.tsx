@@ -36,7 +36,7 @@ export async function socialCard(article?: { section: string; title: string }) {
       }}>{title}</div>
       {!article && (
         <div style={{ position: "absolute", left: 56, bottom: 50, fontSize: 26, color: "#b1b7bc" }}>
-          The open-source headless CMS for Next.js
+          The open-source, framework-agnostic headless CMS
         </div>
       )}
     </div>,
