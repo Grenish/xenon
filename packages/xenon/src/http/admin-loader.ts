@@ -111,6 +111,8 @@ export interface LoadAdminDataOptions {
   headers: Headers;
   /** Explicit theme override (used when the host already parsed cookies). */
   theme?: AdminTheme;
+  /** Public URL of the HTTP handler sent to the client (`shell.apiPath`). Defaults to `config.api.path`. */
+  apiPath?: string;
 }
 
 function queryValue(
@@ -261,7 +263,7 @@ export async function loadAdminData(options: LoadAdminDataOptions): Promise<Admi
       shell: {
         theme,
         basePath: base,
-        apiPath: config.api.path,
+        apiPath: options.apiPath ?? config.api.path,
         collections: [],
         globals: [],
         user: null,
@@ -290,7 +292,7 @@ export async function loadAdminData(options: LoadAdminDataOptions): Promise<Admi
   const shell: AdminShellPayload = {
     theme,
     basePath: base,
-    apiPath: config.api.path,
+    apiPath: options.apiPath ?? config.api.path,
     collections: visibleCollections,
     globals: visibleGlobals,
     user: userInfo,

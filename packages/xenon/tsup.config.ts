@@ -27,6 +27,7 @@ const shared: Options = {
     "xenon-cms/client",
     "xenon-cms/next-client",
     "xenon-cms/live-preview",
+    "xenon-cms/admin-assets",
     "zod",
     "react",
     "react-dom",

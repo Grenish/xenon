@@ -1,16 +1,7 @@
 import { type ReactNode, Suspense } from "react";
-import Link from "next/link";
 import { cookies, headers as nextHeaders } from "next/headers";
 import { notFound, redirect } from "next/navigation";
-import {
-  AdminRoot,
-  AuthScreen,
-  CollectionListView,
-  DashboardView,
-  DocumentEditor,
-  GlobalEditor,
-  SettingsView,
-} from "xenon-cms/client";
+import { AdminRoot, AdminRouteView } from "xenon-cms/client";
 import { NextAdminRouter } from "xenon-cms/next-client";
 import type { XenonConfig } from "../../core/types";
 import {
@@ -22,7 +13,7 @@ import {
   resolveAdminSort,
   unpublishedChangesOnPage,
 } from "../../http/admin-loader";
-import { adminRoutes, type AdminTheme } from "../../ui/shared/services";
+import type { AdminTheme } from "../../ui/shared/services";
 import { getXenon } from "../xenon";
 import { type AdminActionInput, type AdminActionResult, mergeSessionHeaders } from "./action";
 
@@ -35,18 +26,6 @@ export interface AdminPageProps {
   action?: (input: AdminActionInput) => Promise<AdminActionResult>;
   params: Promise<{ segments?: string[] }>;
   searchParams: Promise<Record<string, string | string[] | undefined>>;
-}
-
-function AccessDenied({ base, label }: { base: string; label: string }) {
-  return (
-    <section className="xe:flex xe:flex-col xe:items-start xe:gap-2 xe:rounded-lg xe:border xe:border-border xe:bg-card xe:p-6">
-      <h1 className="xe:text-[15px] xe:font-semibold">You don’t have access to {label}</h1>
-      <p className="xe:text-sm xe:text-muted-foreground">Ask an admin if you need permission to view this collection.</p>
-      <Link href={adminRoutes.dashboard(base)} className="xe:mt-2 xe:text-sm xe:font-medium xe:underline xe:underline-offset-4">
-        Back to overview
-      </Link>
-    </section>
-  );
 }
 
 /**
@@ -99,32 +78,7 @@ async function AdminPageContent({ config, action, params, searchParams }: AdminP
     </NextAdminRouter>
   );
 
-  switch (payload.kind) {
-    case "auth":
-      return renderShell(<AuthScreen mode={payload.mode} />);
-    case "access-denied":
-      return renderShell(<AccessDenied base={payload.shell.basePath} label={payload.label} />);
-    case "dashboard":
-      return renderShell(<DashboardView data={payload.data} />);
-    case "collection-list":
-      return renderShell(
-        <CollectionListView
-          key={payload.collection.slug}
-          collection={payload.collection}
-          rows={payload.rows}
-          totalDocs={payload.totalDocs}
-          page={payload.page}
-          totalPages={payload.totalPages}
-          query={payload.query}
-        />,
-      );
-    case "document-new":
-      return renderShell(<DocumentEditor key="new" collection={payload.collection} doc={null} />);
-    case "document-edit":
-      return renderShell(<DocumentEditor key={payload.doc.id} collection={payload.collection} doc={payload.doc} />);
-    case "global-edit":
-      return renderShell(<GlobalEditor key={payload.global.slug} global={payload.global} doc={payload.doc} />);
-    case "settings":
-      return renderShell(<SettingsView tab={payload.tab} users={payload.users} sessions={payload.sessions} />);
-  }
+  // The shell already went to <AdminRoot>; don't serialize it into the RSC payload twice.
+  const { shell: _shell, ...view } = payload;
+  return renderShell(<AdminRouteView data={view} />);
 }

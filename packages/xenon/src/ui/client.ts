@@ -32,3 +32,7 @@ export { DocumentEditor } from "./form/document-editor";
 export { GlobalEditor } from "./form/global-editor";
 export { PreviewSplitPane } from "./form/preview-pane";
 export type { PreviewSplitPaneProps, PreviewViewport } from "./form/preview-pane";
+export { AdminRouteView } from "./admin/route-view";
+export type { AdminViewData } from "./admin/route-view";
+export { AdminApp } from "./admin/app";
+export type { AdminAppProps } from "./admin/app";
