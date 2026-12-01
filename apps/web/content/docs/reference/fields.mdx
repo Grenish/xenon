@@ -37,6 +37,7 @@ All field helpers accept the following common options:
 | `admin.readOnly` | `boolean` | `false` | Renders the field as non-editable in the admin interface. |
 | `admin.position` | `"main" \| "sidebar"` | `"main"` | Places the control in the main content canvas or sidebar. |
 | `validate` | `(value, ctx) => true \| string` | `undefined` | Custom validation function. Returning a string indicates an error message. |
+| `access` | `{ read?, create?, update? }` | `undefined` | Field-level access functions returning a boolean. See [Field-level access](/docs/concepts/access#field-level-access). |
 
 ## text
 

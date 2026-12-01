@@ -88,6 +88,10 @@
       "types": "./dist/storage/s3.d.ts",
       "import": "./dist/storage/s3.js"
     },
+    "./presence/redis": {
+      "types": "./dist/presence/redis.d.ts",
+      "import": "./dist/presence/redis.js"
+    },
     "./client": {
       "types": "./dist/client.d.ts",
       "import": "./dist/client.js"

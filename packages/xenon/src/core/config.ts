@@ -1,6 +1,6 @@
 import type { AnyGlobal } from "./global";
 import { validateGlobalsConfig } from "./global";
-import type { AnyCollection, Field, XenonConfig, XenonConfigInput } from "./types";
+import type { AnyCollection, Field, XenonAuthConfig, XenonConfig, XenonConfigInput } from "./types";
 import { SYSTEM_KEYS, UPLOAD_KEYS } from "./types";
 import { MIN_AUTOSAVE_INTERVAL } from "./collection";
 import { CONDITION_OPERATORS } from "./condition";
@@ -295,6 +295,7 @@ export function defineConfig<
   }
   for (const c of config.collections) validateCollection(c, bySlug);
   validateGlobalsConfig(config.globals, bySlug, validateFields, (msg) => new XenonConfigError(msg));
+  validateRoles(config.auth?.roles);
 
   return {
     ...config,
@@ -302,6 +303,23 @@ export function defineConfig<
     admin: { path: normalizePath(config.admin?.path ?? "/admin") },
     api: { path: normalizePath(config.api?.path ?? "/api/xenon") },
   };
+}
+
+const ROLE_RE = /^[a-z][a-z0-9_-]{0,63}$/;
+
+/** Custom role names: stored comma-free in BetterAuth's `role` column; `admin`/`editor` may only be relabeled. */
+function validateRoles(roles: XenonAuthConfig["roles"]): void {
+  if (roles === undefined) return;
+  if (typeof roles !== "object" || roles === null || Array.isArray(roles)) {
+    throw new XenonConfigError("[xenon] `auth.roles` must be an object keyed by role name.");
+  }
+  for (const name of Object.keys(roles)) {
+    if (!ROLE_RE.test(name)) {
+      throw new XenonConfigError(
+        `[xenon] Invalid role name "${name}": use lowercase letters, digits, "-" and "_", starting with a letter.`,
+      );
+    }
+  }
 }
 
 function normalizePath(p: string): string {

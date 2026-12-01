@@ -55,6 +55,8 @@ export {
 export type { ValidationIssue, ValidationMode, ValidationResult } from "./core/validation";
 export { SYSTEM_KEYS, UPLOAD_KEYS } from "./core/types";
 export { evaluateCondition } from "./core/condition";
+export { isKnownRole, roleOptions } from "./core/roles";
+export type { RoleOption } from "./core/roles";
 export {
   mergeLivePreviewData,
   subscribeLivePreview,
@@ -66,6 +68,16 @@ export type {
   LivePreviewUpdateMessage,
   SubscribeLivePreviewOptions,
 } from "./core/preview-protocol";
+export {
+  DEFAULT_WEBHOOK_TOLERANCE_SECONDS,
+  signWebhookPayload,
+  verifyWebhookSignature,
+  WEBHOOK_ATTEMPT_HEADER,
+  WEBHOOK_DELIVERY_HEADER,
+  WEBHOOK_EVENT_HEADER,
+  WEBHOOK_SIGNATURE_HEADER,
+} from "./core/webhook-signature";
+export type { SignedWebhookPayload, VerifyWebhookSignatureOptions } from "./core/webhook-signature";
 export type * from "./core/types";
 export type * from "./adapters/types";
 export { SlugConflictError, UniqueConflictError, UpdateConflictError } from "./adapters/types";

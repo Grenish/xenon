@@ -1,0 +1,134 @@
+---
+title: Webhooks
+description: Deliver signed HMAC-SHA256 webhook events with serverless-safe retries, a delivery log, and Admin UI management.
+---
+
+## Overview
+
+XenonCMS delivers signed JSON webhook payloads whenever documents or globals change. You can configure endpoints in code (`xenon.config.ts`), manage database-backed endpoints from **Settings -> Webhooks** in the admin, or combine both.
+
+Every delivery is persisted to a delivery log (`xenon_webhook_deliveries`), signed with HMAC-SHA256, and retried with exponential backoff via your cron endpoint — no background timers or separate queue workers required.
+
+## Configure in code
+
+Code-defined endpoints appear read-only (**From config**) in the Admin UI alongside their delivery history and a **Test** button:
+
+```ts title="src/xenon.config.ts"
+import { defineConfig } from "xenon-cms";
+import { postgresAdapter } from "xenon-cms/postgres";
+
+export default defineConfig({
+  collections: [/* ... */],
+  db: postgresAdapter({ connectionString: process.env.DATABASE_URL! }),
+  webhooks: {
+    secret: process.env.WEBHOOK_SIGNING_SECRET,
+    maxAttempts: 5,
+    timeoutMs: 5000,
+    deliveryMode: "inline", // or "queue" to defer attempt 1 to cron
+    retentionDays: 30,
+    endpoints: [
+      {
+        id: "site-rebuild",
+        name: "Production rebuild",
+        url: "https://example.com/api/xenon-webhook",
+        events: ["document.published", "document.unpublished", "document.deleted"],
+        collections: ["posts"],
+      },
+    ],
+  },
+});
+```
+
+## Manage endpoints in the Admin UI
+
+Admins can add, pause, edit, test, rotate secrets, and delete webhooks in **Settings -> Webhooks** (or via `{api}/_webhooks`).
+
+- Signing secrets (`whsec_...`) are generated automatically and shown **once** on creation or rotation.
+- Stored secrets are encrypted at rest with AES-256-GCM using a key derived via HKDF from `config.auth.secret` / `XENON_SECRET`.
+
+<Callout>
+
+Rotating `XENON_SECRET` (or `config.auth.secret`) invalidates previously encrypted database-managed webhook secrets. If you rotate `XENON_SECRET`, rotate each Admin-managed webhook's signing secret from **Settings -> Webhooks** (or `POST {api}/_webhooks/{id}/rotate`). Code-defined endpoints are unaffected.
+
+</Callout>
+
+## Events
+
+| Event | When it fires |
+| --- | --- |
+| `document.created` | A document is created (draft or published). |
+| `document.updated` | A draft is saved (`autosave: true` is skipped) or a non-drafts collection document is updated. |
+| `document.published` | A document is created published, published from draft, or updated on a non-drafts collection. |
+| `document.unpublished` | A published document is unpublished. |
+| `document.deleted` | A document is deleted (or moved to the trash). |
+| `document.restored` | A trashed document is restored. |
+| `document.purged` | A document is permanently purged. |
+| `global.updated` | A global draft is saved. |
+| `global.published` | A global is published. |
+| `global.unpublished` | A global is unpublished. |
+| `webhook.test` | Triggered manually via **Test** in Admin UI or `POST {api}/_webhooks/{id}/test`. |
+| `*` | Matches all content events. |
+
+Background editor autosaves (`autosave: true`) never emit webhooks.
+
+## Verify signatures
+
+Each delivery sends:
+
+- `X-Xenon-Signature: t=<unix-seconds>,v1=<hex-hmac-sha256>` (HMAC-SHA256 over `${t}.${rawJsonBody}`)
+- `X-Xenon-Event: <event>`
+- `X-Xenon-Delivery: <deliveryId>` (stable idempotency key across retries)
+- `X-Xenon-Attempt: <attemptNumber>`
+
+Verify incoming deliveries with the zero-dependency `verifyWebhookSignature` helper exported from `xenon-cms` (Web Crypto API — works on Node.js, Bun, Deno, and Cloudflare Workers):
+
+```ts title="app/api/xenon-webhook/route.ts"
+import { verifyWebhookSignature, WEBHOOK_SIGNATURE_HEADER } from "xenon-cms";
+
+export async function POST(request: Request) {
+  const rawBody = await request.text();
+  const signature = request.headers.get(WEBHOOK_SIGNATURE_HEADER);
+
+  // Pass an array of secrets during zero-downtime secret rotation:
+  const valid = await verifyWebhookSignature(rawBody, signature, [
+    process.env.WEBHOOK_SECRET!,
+    process.env.WEBHOOK_SECRET_PREVIOUS ?? "",
+  ]);
+  if (!valid) {
+    return new Response("Invalid signature", { status: 401 });
+  }
+
+  const event = JSON.parse(rawBody);
+  // Handle event.event, event.collection, event.documentId, event.data...
+  return Response.json({ ok: true });
+}
+```
+
+By default `verifyWebhookSignature` enforces a 300-second (5-minute) timestamp tolerance to block replay attacks. Override with `{ toleranceSeconds }`, or pass `0` to disable the age check.
+
+## Serverless retries and cron
+
+By default (`deliveryMode: "inline"`), attempt 1 executes immediately inside the request (bounded by `timeoutMs`, never failing the CMS write). If the endpoint returns a non-2xx status, times out, or fails to connect, Xenon persists the row as `pending` with exponential backoff (`+1m`, `+5m`, `+30m`, `+2h`, honoring `Retry-After` on `429`/`503`).
+
+Trigger retries from your platform's cron scheduler (such as Vercel Cron or Cloudflare Cron Triggers) using the same `Authorization: Bearer <XENON_CRON_SECRET>` token used by scheduled publishing:
+
+- `POST {api}/_cron/webhooks` — delivers due webhook retries and prunes expired delivery logs and audit logs.
+- `POST {api}/_cron` — combined endpoint running scheduled publishing, webhook retries, and retention pruning in a single cron job.
+- `POST {api}/_cron/publish` — scheduled publishing only.
+
+Failed deliveries can also be inspected and manually retried from **Settings -> Webhooks** or `POST {api}/_webhooks/deliveries/{id}/retry`.
+
+## Security and SSRF protection
+
+Webhook URLs must use public `https://` hosts by default. Loopback addresses, RFC1918 private networks, link-local / cloud metadata IPs (`169.254.169.254`), and embedded URL credentials are rejected, and redirects are not followed automatically.
+
+For local development or automated tests pointing at `http://localhost`, opt in explicitly with `webhooks: { allowPrivateUrls: true }`.
+
+## Next steps
+
+<Cards>
+
+  <Card href="/docs/guides/audit-log" title="Audit log" />
+  <Card href="/docs/admin/presence" title="Presence and soft locks" />
+
+</Cards>

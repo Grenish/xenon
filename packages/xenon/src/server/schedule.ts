@@ -48,7 +48,7 @@ export interface ScheduleRuntime {
   requireDb(): DatabaseAdapter;
   requireCollection(slug: string): AnyCollection;
   getCollection(slug: string): AnyCollection | undefined;
-  checkAccess(collection: AnyCollection, op: "read" | "update", ctx: CallContext, draft?: boolean): Promise<void>;
+  checkAccess(collection: AnyCollection, op: "read" | "update", ctx: CallContext, draft?: boolean, target?: { id: string }): Promise<unknown>;
   draftsEnabled(collection: AnyCollection): boolean;
   update(options: AnyDoc): Promise<unknown>;
   unpublish(options: AnyDoc): Promise<unknown>;
@@ -77,14 +77,14 @@ export function createScheduleMethods(
     async getSchedule(o) {
       await rt.init();
       const { collection, db } = schedulable(o.collection);
-      await rt.checkAccess(collection, "read", o, true);
+      await rt.checkAccess(collection, "read", o, true, { id: o.id });
       return scheduleOf(await getRecord(db, collection, o.id));
     },
 
     async schedule(o) {
       await rt.init();
       const { collection, db } = schedulable(o.collection);
-      await rt.checkAccess(collection, "update", o);
+      await rt.checkAccess(collection, "update", o, false, { id: o.id });
       const existing = await getRecord(db, collection, o.id);
       const publishAt = instant(o.publishAt, "publishAt");
       const unpublishAt = instant(o.unpublishAt, "unpublishAt");

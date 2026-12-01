@@ -1,5 +1,5 @@
 import type { BetterAuthPlugin } from "better-auth";
-import { matchesOperators } from "../adapters/match";
+import { matchesOperators, matchesWhere } from "../adapters/match";
 import type { DatabaseAdapter, DocumentRecord, StorageAdapter, Where, WhereOperators } from "../adapters/types";
 import { SlugConflictError, UniqueConflictError, UpdateConflictError } from "../adapters/types";
 import { createXenonAuth, resolveSecret, resolveUser } from "../auth";
@@ -10,12 +10,17 @@ export { slugify };
 import { XenonError } from "../core/errors";
 import { type AnyGlobal, GLOBALS_COLLECTION } from "../core/global";
 import type { HookBaseArgs, HookContext, HookOperation } from "../core/hooks";
-import type { AnyCollection, Field, XenonConfig, XenonUser } from "../core/types";
+import type { AccessArgs, AnyCollection, Field, XenonConfig, XenonUser } from "../core/types";
 import { UPLOAD_KEYS } from "../core/types";
 import { type ValidationMode, validateCollectionData } from "../core/validation";
-import { createGlobalMethods } from "./globals";
+import { andWhere, evaluateAccess } from "./access";
+import { createApiKeyMethods } from "./api-keys";
+import { emitCmsEvent, resolveCallSource, type CmsWriteEvent, type TaggedCallContext } from "./events";
+import { assertQueryable, deniedFields, hasFieldAccess, restoreDenied, stripFields, withoutDenied } from "./field-access";
+import { createGlobalMethods, type GlobalEventMeta } from "./globals";
 import { createScheduleMethods, isLive } from "./schedule";
 import { assertVersionSupport, createVersionMethods, RESTORE_VERSION, snapshotVersion } from "./versions";
+import { createPlatformMethods } from "./webhooks";
 import {
   hasHooks,
   MAX_HOOK_DEPTH,
@@ -45,6 +50,8 @@ import type { CallContext, CreateXenonOptions, PresignUploadOutput, UploadFile, 
 
 type AnyDoc = Record<string, unknown>;
 type Op = "read" | "create" | "update" | "delete";
+/** The document an access check is about: an existing one (`record` if already loaded) or create data. */
+type AccessTarget = { id: string; record?: DocumentRecord | null } | { data: unknown };
 
 /** Internal call option: how many hook-initiated Local API calls deep this call is. */
 const HOOK_DEPTH = Symbol("xenon.hookDepth");
@@ -74,6 +81,8 @@ const SCOPED_METHODS = [
 /** Per-call hook state: one shared `context`, and a lazily built hook-facing `xenon`. */
 interface OpScope {
   user: XenonUser | null;
+  /** Access rules apply (`overrideAccess: false`): field-level read access strips returned docs. */
+  enforce: boolean;
   context: HookContext;
   depth: number;
   readonly xenon: XenonInstance;
@@ -220,19 +229,108 @@ export function createXenon<Cfg extends XenonConfig>(
     return c;
   }
 
-  async function checkAccess(collection: AnyCollection, op: Op, ctx: CallContext, draft = false) {
-    if (ctx.overrideAccess !== false) return;
+  function notFound(collection: AnyCollection, id: string): XenonError {
+    return new XenonError("NOT_FOUND", `Document "${id}" not found in "${collection.slug}".`);
+  }
+
+  /**
+   * Collection access for `op` (when `overrideAccess` is `false`). Throws when denied. With a
+   * `Where` result: for a single document (`target.id`) the row must match (else `NOT_FOUND`); for
+   * `target.data` (create) the caller checks the data; otherwise the filter is returned for lists.
+   */
+  async function checkAccess(
+    collection: AnyCollection,
+    op: Op,
+    ctx: CallContext,
+    draft = false,
+    target?: AccessTarget,
+  ): Promise<Where | null> {
+    if (ctx.overrideAccess !== false) return null;
     const user = ctx.user ?? null;
     const fn = collection.access?.[op];
-    const allowed = fn ? await fn({ user }) : op === "read" && !draft ? true : user !== null;
-    if (allowed && op === "read" && draft && !user) {
-      throw new XenonError("UNAUTHORIZED", "Sign in to read drafts.");
+    const args: AccessArgs = { user };
+    let record: DocumentRecord | null | undefined;
+    if (target && "id" in target) {
+      args.id = target.id;
+      if (fn) {
+        record = target.record !== undefined ? target.record : await requireDb().findById(collection.slug, target.id);
+        if (record) args.doc = toDoc(collection, record, true);
+      }
+    } else if (target && "data" in target && isRecord(target.data)) {
+      args.data = target.data;
     }
-    if (!allowed) {
+    const result = await evaluateAccess("collections", collection.slug, fn, op, args, draft);
+    if (result === true) return null;
+    if (!target || !("id" in target)) return result;
+    if (!record) throw notFound(collection, target.id);
+    const { docs } = await requireDb().find({
+      collection: collection.slug,
+      source: op === "read" && !draft ? "published" : "draft",
+      where: andWhere({ id: { equals: target.id } }, withFieldDefaults(collection, result)),
+      limit: 1,
+      trash: "include",
+    });
+    if (!docs.length) throw notFound(collection, target.id);
+    return null;
+  }
+
+  /** A create's `Where` access result must match the data being stored. */
+  function assertCreateMatches(collection: AnyCollection, filter: Where | null, data: AnyDoc, user: XenonUser | null) {
+    if (!filter) return;
+    const now = new Date();
+    const record: DocumentRecord = {
+      id: "",
+      collection: collection.slug,
+      slug: null,
+      status: "draft",
+      data: withReadDefaults(collection.fields, data),
+      draftData: null,
+      createdAt: now,
+      updatedAt: now,
+    };
+    if (!matchesWhere(record, filter, "published")) {
       throw user
-        ? new XenonError("FORBIDDEN", `You are not allowed to ${op} "${collection.slug}".`)
+        ? new XenonError("FORBIDDEN", `You are not allowed to create this document in "${collection.slug}".`)
         : new XenonError("UNAUTHORIZED", "Authentication required.");
     }
+  }
+
+  /** Submitted data without fields the user may not set on create (field-level access). */
+  async function createInput(collection: AnyCollection, ctx: CallContext, input: unknown): Promise<unknown> {
+    if (ctx.overrideAccess !== false || !isRecord(input) || !hasFieldAccess(collection.fields)) return input;
+    const denied = await deniedFields(collection.fields, "create", { user: ctx.user ?? null, data: input });
+    return withoutDenied(collection.fields, input, denied);
+  }
+
+  /** The merged update with fields the user may not update put back to their stored values. */
+  async function updateInput(collection: AnyCollection, ctx: CallContext, merged: AnyDoc, stored: AnyDoc, existing: DocumentRecord, patch: AnyDoc): Promise<AnyDoc> {
+    if (ctx.overrideAccess !== false || !hasFieldAccess(collection.fields)) return merged;
+    const doc = toDoc(collection, existing, true);
+    const user = ctx.user ?? null;
+    const [denied, unreadable] = await Promise.all([
+      deniedFields(collection.fields, "update", { user, id: existing.id, doc, data: patch }),
+      deniedFields(collection.fields, "read", { user, id: existing.id, doc }),
+    ]);
+    return restoreDenied(collection.fields, merged, stored, denied, unreadable);
+  }
+
+  /** Removes fields the user can't read from a returned document (field-level access). */
+  async function stripUnreadable(collection: { fields: AnyCollection["fields"] }, doc: AnyDoc, scope: OpScope): Promise<AnyDoc> {
+    if (!scope.enforce || !hasFieldAccess(collection.fields)) return doc;
+    const denied = await deniedFields(collection.fields, "read", {
+      user: scope.user,
+      id: typeof doc.id === "string" ? doc.id : undefined,
+      doc,
+    });
+    // A copy: the document may also feed webhooks and the audit log.
+    return denied.size ? stripFields(collection.fields, structuredClone(doc), denied) : doc;
+  }
+
+  /** `where` / `sort` may not reference fields the user can't read. */
+  async function assertQueryAllowed(collection: AnyCollection, ctx: CallContext, where: Where | undefined, sort: string | undefined) {
+    if (ctx.overrideAccess !== false || (!where && !sort) || !hasFieldAccess(collection.fields)) return;
+    const denied = await deniedFields(collection.fields, "read", { user: ctx.user ?? null });
+    assertQueryable(collection.fields, denied, where, sort);
   }
 
   /** A Local API whose calls carry `context` and count one level deeper (cycle guard for hooks). */
@@ -256,6 +354,7 @@ export function createXenon<Cfg extends XenonConfig>(
     let scoped: XenonInstance | undefined;
     return {
       user: o.user ?? null,
+      enforce: o.overrideAccess === false,
       context,
       depth,
       get xenon() {
@@ -269,12 +368,12 @@ export function createXenon<Cfg extends XenonConfig>(
     return { collection, user: scope.user, context: scope.context, xenon: scope.xenon };
   }
 
-  /** Field `afterRead` then collection `afterRead`. */
+  /** Field `afterRead` then collection `afterRead`, then field-level read access. */
   async function afterRead(collection: AnyCollection, doc: AnyDoc, draft: boolean, scope: OpScope): Promise<AnyDoc> {
-    if (!hasHooks(collection, "afterRead")) return doc;
+    if (!hasHooks(collection, "afterRead")) return stripUnreadable(collection, doc, scope);
     const base = hookBase(collection, scope);
     await runFieldHooks("afterRead", collection.fields, { base, data: doc, draft, originalDoc: null });
-    return runChainHooks(collection, "afterRead", "doc", doc, { ...base, draft });
+    return stripUnreadable(collection, await runChainHooks(collection, "afterRead", "doc", doc, { ...base, draft }), scope);
   }
 
   /**
@@ -458,6 +557,10 @@ export function createXenon<Cfg extends XenonConfig>(
     }
   }
 
+  async function emitEvent(event: CmsWriteEvent) {
+    await emitCmsEvent(config, config.db, event);
+  }
+
   function staleError(): XenonError {
     const message = "This document was saved by someone else after you opened it.";
     // `updatedAt` in the issue path tells clients "stale version" apart from a slug conflict.
@@ -481,6 +584,18 @@ export function createXenon<Cfg extends XenonConfig>(
     throw err;
   }
 
+  /**
+   * Loads a live (non-trashed) document and checks `op` access on it. Access is decided before
+   * "not found", so callers without permission get 401/403 whether or not the id exists.
+   */
+  async function accessRecord(collection: AnyCollection, op: Op, ctx: CallContext, id: string, draft = false): Promise<DocumentRecord> {
+    const found = await requireDb().findById(collection.slug, id);
+    const record = found && !found.deletedAt ? found : null;
+    await checkAccess(collection, op, ctx, draft, { id, record });
+    if (!record) throw notFound(collection, id);
+    return record;
+  }
+
   async function getRecord(collection: AnyCollection, id: string): Promise<DocumentRecord> {
     const record = await requireDb().findById(collection.slug, id);
     // A trashed document can only be read with `trash: true`, restored or purged.
@@ -492,7 +607,13 @@ export function createXenon<Cfg extends XenonConfig>(
    * Removes a document: to the trash (collections with `trash`, unless `permanent`), or for good.
    * Delete hooks and `onChange` run when it leaves the site, not again when a trashed one is purged.
    */
-  async function removeDocument(collection: AnyCollection, scope: OpScope, existing: DocumentRecord, permanent: boolean): Promise<AnyDoc> {
+  async function removeDocument(
+    collection: AnyCollection,
+    scope: OpScope,
+    existing: DocumentRecord,
+    permanent: boolean,
+    opts: { isPurge?: boolean; source?: CmsWriteEvent["source"] } = {},
+  ): Promise<AnyDoc> {
     const db = requireDb();
     const doc = toDoc(collection, existing, true);
     const leaving = !existing.deletedAt;
@@ -517,6 +638,20 @@ export function createXenon<Cfg extends XenonConfig>(
       await notify(collection.slug, existing.id, "delete");
       if (hasHooks(collection, "afterDelete")) await runEffectHooks(collection, "afterDelete", hookArgs);
     }
+    await emitEvent({
+      auditAction: opts.isPurge ? "purge" : "delete",
+      webhookEvents: opts.isPurge ? (leaving ? ["document.deleted", "document.purged"] : ["document.purged"]) : ["document.deleted"],
+      collection: collection.slug,
+      documentId: existing.id,
+      slug: existing.slug,
+      titleField: collection.admin?.useAsTitle,
+      status: existing.status,
+      user: scope.user,
+      source: opts.source ?? "local",
+      previousDoc: doc,
+      doc: null,
+      meta: { permanent },
+    });
     return afterRead(collection, doc, true, scope);
   }
 
@@ -527,19 +662,21 @@ export function createXenon<Cfg extends XenonConfig>(
   ) {
     const select = o.select !== undefined ? validateSelect(collection, o.select) : undefined;
     const pop = o.populate !== undefined ? validatePopulate(collection, o.populate, (s) => collections.get(s)) : undefined;
+    const filters = new Map<string, Where>();
     if (pop) {
       for (const target of pop.targets) {
-        await checkAccess(target, "read", o, draft);
+        const filter = await checkAccess(target, "read", o, draft);
+        if (filter) filters.set(target.slug, withFieldDefaults(target, filter)!);
       }
     }
-    return { select, populate: pop?.spec };
+    return { select, populate: pop?.spec, filters };
   }
 
   async function finalizeDocs(
     collection: AnyCollection,
     docs: AnyDoc[],
     draft: boolean,
-    modifiers: { select?: ReturnType<typeof validateSelect>; populate?: ReturnType<typeof validatePopulate>["spec"] },
+    modifiers: { select?: ReturnType<typeof validateSelect>; populate?: ReturnType<typeof validatePopulate>["spec"]; filters?: Map<string, Where> },
     scope: OpScope,
   ): Promise<AnyDoc[]> {
     if (modifiers.populate && docs.length) {
@@ -548,23 +685,47 @@ export function createXenon<Cfg extends XenonConfig>(
         docs,
         spec: modifiers.populate,
         draft,
+        filters: modifiers.filters,
         db: requireDb(),
         getCollection: (s) => collections.get(s),
         toDoc,
         afterRead: (c, doc) => afterRead(c, doc, draft, scope),
       });
     }
-    const read = hasHooks(collection, "afterRead")
+    const read = hasHooks(collection, "afterRead") || (scope.enforce && hasFieldAccess(collection.fields))
       ? await Promise.all(docs.map((d) => afterRead(collection, d, draft, scope)))
       : docs;
     return modifiers.select ? read.map((d) => applySelect(d, modifiers.select!, modifiers.populate, true)) : read;
   }
 
-  async function notifyGlobal(slug: string, id: string, op: "update" | "unpublish", draft = false) {
+  async function notifyGlobal(
+    slug: string,
+    id: string,
+    op: "update" | "unpublish",
+    draft = false,
+    eventMeta?: GlobalEventMeta,
+  ) {
     try {
       await options.onChange?.({ collection: GLOBALS_COLLECTION, global: slug, id, op, draft });
     } catch (err) {
       console.warn("[xenon] onChange handler failed:", err);
+    }
+    if (eventMeta) {
+      await emitEvent({
+        auditAction: op === "unpublish" ? "unpublish" : draft ? "update" : "publish",
+        webhookEvents: op === "unpublish" ? ["global.unpublished"] : draft ? ["global.updated"] : ["global.published"],
+        collection: GLOBALS_COLLECTION,
+        global: slug,
+        documentId: id,
+        slug,
+        status: op === "unpublish" || draft ? "draft" : "published",
+        draft: op === "unpublish" ? true : draft,
+        user: eventMeta.user,
+        source: eventMeta.source,
+        previousDoc: eventMeta.previousDoc,
+        doc: eventMeta.doc,
+        meta: { global: slug, draft: op === "unpublish" ? true : draft },
+      });
     }
   }
 
@@ -574,9 +735,13 @@ export function createXenon<Cfg extends XenonConfig>(
     init,
     requireDb,
     getCollection: (slug) => collections.get(slug),
-    checkCollectionReadAccess: (collection, ctx, draft) => checkAccess(collection, "read", ctx, draft),
+    checkCollectionReadAccess: async (collection, ctx, draft) => {
+      const filter = await checkAccess(collection, "read", ctx, draft);
+      return filter ? (withFieldDefaults(collection, filter) ?? null) : null;
+    },
     toCollectionDoc: toDoc,
     notifyGlobal,
+    readCollectionDoc: (collection, doc, ctx, draft) => afterRead(collection, doc, draft, scopeOf(ctx)),
   });
 
   const versionMethods = createVersionMethods({
@@ -601,12 +766,21 @@ export function createXenon<Cfg extends XenonConfig>(
     unpublish: (o) => api.unpublish(o as never),
   });
 
+  const apiKeyMethods = createApiKeyMethods({ config, init, requireDb });
+  const platformMethods = createPlatformMethods({
+    config,
+    init,
+    requireDb,
+  });
+
   const api: XenonInstance<XenonConfig> = {
     config,
     init,
+    ...apiKeyMethods,
     ...globalMethods,
     ...versionMethods,
     ...scheduleMethods,
+    ...platformMethods,
 
     get supportsScheduling() {
       return typeof config.db?.findDue === "function";
@@ -618,13 +792,14 @@ export function createXenon<Cfg extends XenonConfig>(
       const scope = scopeOf(o);
       // The trash is read as working copies.
       const draft = o.draft === true || o.trash === true;
-      await checkAccess(collection, "read", o, draft);
+      const filter = await checkAccess(collection, "read", o, draft);
+      await assertQueryAllowed(collection, o, o.where, o.sort);
       const modifiers = await prepareReadModifiers(collection, o, draft);
       const result = await requireDb().find({
         collection: collection.slug,
         source: draft ? "draft" : "published",
         ...(o.trash === true ? { trash: "only" as const } : {}),
-        where: withFieldDefaults(collection, o.where),
+        where: withFieldDefaults(collection, andWhere(o.where, filter)),
         search: o.search,
         sort: o.sort,
         limit: o.limit,
@@ -645,10 +820,17 @@ export function createXenon<Cfg extends XenonConfig>(
       const collection = requireCollection(o.collection);
       const scope = scopeOf(o);
       const draft = o.draft === true;
-      await checkAccess(collection, "read", o, draft);
+      const found = await requireDb().findById(collection.slug, o.id);
+      const record = !found || (found.deletedAt && o.trash !== true) || (!draft && !isLive(found)) ? null : found;
+      try {
+        await checkAccess(collection, "read", o, draft, { id: o.id, record });
+      } catch (err) {
+        // A row-level rule that doesn't match reads as "not found".
+        if (err instanceof XenonError && err.code === "NOT_FOUND") return null;
+        throw err;
+      }
       const modifiers = await prepareReadModifiers(collection, o, draft);
-      const record = await requireDb().findById(collection.slug, o.id);
-      if (!record || (record.deletedAt && o.trash !== true) || (!draft && !isLive(record))) return null;
+      if (!record) return null;
       const [doc] = await finalizeDocs(collection, [toDoc(collection, record, draft)], draft, modifiers, scope);
       return (doc ?? null) as never;
     },
@@ -673,15 +855,16 @@ export function createXenon<Cfg extends XenonConfig>(
       await init();
       const collection = requireCollection(o.collection);
       const scope = scopeOf(o);
-      await checkAccess(collection, "create", o);
+      const createFilter = await checkAccess(collection, "create", o, false, { data: o.data });
       const asDraft = draftsEnabled(collection) && o.draft === true;
       const data = await prepareWrite(collection, scope, {
         operation: "create",
         draft: asDraft,
-        input: o.data,
+        input: await createInput(collection, o, o.data),
         originalDoc: null,
         mode: asDraft ? "draft" : "create",
       });
+      assertCreateMatches(collection, createFilter, data, scope.user);
 
       let stored: (PreparedUpload & { url: string }) | null = null;
       if (isUpload(collection)) {
@@ -710,6 +893,21 @@ export function createXenon<Cfg extends XenonConfig>(
       }
       await snapshotVersion(requireDb(), collection, record, asDraft ? "draft" : "publish", scope.user);
       await notify(collection.slug, record.id, "create", asDraft);
+      await emitEvent({
+        auditAction: "create",
+        webhookEvents: asDraft ? ["document.created"] : ["document.created", "document.published"],
+        collection: collection.slug,
+        documentId: record.id,
+        slug: record.slug,
+        titleField: collection.admin?.useAsTitle,
+        status: record.status,
+        draft: asDraft,
+        user: scope.user,
+        source: resolveCallSource(o as TaggedCallContext),
+        previousDoc: null,
+        doc: toDoc(collection, record, asDraft),
+        meta: { draft: asDraft, published: !asDraft },
+      });
       return (await finishWrite(collection, scope, record, { operation: "create", draft: asDraft, previousDoc: null })) as never;
     },
 
@@ -717,8 +915,7 @@ export function createXenon<Cfg extends XenonConfig>(
       await init();
       const collection = requireCollection(o.collection);
       const scope = scopeOf(o);
-      await checkAccess(collection, "update", o);
-      const existing = await getRecord(collection, o.id);
+      const existing = await accessRecord(collection, "update", o, o.id);
       const asDraft = draftsEnabled(collection) && o.draft === true;
       // Fail fast on a stale edit (the row was already read for the merge); the write re-checks atomically.
       const ifUpdatedAt = expectedVersion(o.expectedUpdatedAt);
@@ -732,7 +929,8 @@ export function createXenon<Cfg extends XenonConfig>(
       }
       // Validate the merged document so required-field rules see the whole picture. Groups merge
       // recursively; stored data is first trimmed to the current schema (fields may have been removed).
-      const merged = mergeUpdate(collection.fields, pruneToFields(collection.fields, working), o.data as AnyDoc);
+      const storedData = pruneToFields(collection.fields, working);
+      const merged = await updateInput(collection, o, mergeUpdate(collection.fields, storedData, o.data as AnyDoc), storedData, existing, o.data as AnyDoc);
       const originalDoc = originalDocFor(collection, existing);
       const data = await prepareWrite(collection, scope, {
         operation: "update",
@@ -804,6 +1002,29 @@ export function createXenon<Cfg extends XenonConfig>(
       const kind = (o as { [RESTORE_VERSION]?: boolean })[RESTORE_VERSION] ? "restore" : asDraft ? (o.autosave ? null : "draft") : "publish";
       if (kind) await snapshotVersion(requireDb(), collection, record, kind, scope.user);
       await notify(collection.slug, record.id, "update", asDraft);
+      if (o.autosave !== true) {
+        const isDrafts = draftsEnabled(collection);
+        const restored = Boolean((o as { [RESTORE_VERSION]?: boolean })[RESTORE_VERSION]);
+        await emitEvent({
+          auditAction: isDrafts && !asDraft ? "publish" : "update",
+          webhookEvents: !isDrafts
+            ? ["document.updated", "document.published"]
+            : asDraft
+              ? ["document.updated"]
+              : ["document.published"],
+          collection: collection.slug,
+          documentId: record.id,
+          slug: record.slug,
+          titleField: collection.admin?.useAsTitle,
+          status: record.status,
+          draft: asDraft,
+          user: scope.user,
+          source: resolveCallSource(o as TaggedCallContext),
+          previousDoc: originalDoc ?? toDoc(collection, existing, true),
+          doc: toDoc(collection, record, asDraft),
+          meta: { draft: asDraft, ...(restored ? { restoredVersion: true } : {}) },
+        });
+      }
       return (await finishWrite(collection, scope, record, { operation: "update", draft: asDraft, previousDoc: originalDoc })) as never;
     },
 
@@ -811,11 +1032,10 @@ export function createXenon<Cfg extends XenonConfig>(
       await init();
       const collection = requireCollection(o.collection);
       const scope = scopeOf(o);
-      await checkAccess(collection, "update", o);
       if (!draftsEnabled(collection)) {
         throw new XenonError("BAD_REQUEST", `"${collection.slug}" does not use drafts.`);
       }
-      const existing = await getRecord(collection, o.id);
+      const existing = await accessRecord(collection, "update", o, o.id);
       const previousDoc = originalDocFor(collection, existing);
       const record = await requireDb().update(collection.slug, existing.id, {
         status: "draft",
@@ -825,6 +1045,21 @@ export function createXenon<Cfg extends XenonConfig>(
       });
       if (!record) throw new XenonError("NOT_FOUND", `Document "${o.id}" not found in "${collection.slug}".`);
       await notify(collection.slug, record.id, "unpublish");
+      await emitEvent({
+        auditAction: "unpublish",
+        webhookEvents: ["document.unpublished"],
+        collection: collection.slug,
+        documentId: record.id,
+        slug: record.slug,
+        titleField: collection.admin?.useAsTitle,
+        status: record.status,
+        draft: true,
+        user: scope.user,
+        source: resolveCallSource(o as TaggedCallContext),
+        previousDoc: previousDoc ?? toDoc(collection, existing, true),
+        doc: toDoc(collection, record, true),
+        meta: { draft: true },
+      });
       return (await finishWrite(collection, scope, record, { operation: "unpublish", draft: true, previousDoc })) as never;
     },
 
@@ -832,32 +1067,52 @@ export function createXenon<Cfg extends XenonConfig>(
       await init();
       const collection = requireCollection(o.collection);
       const scope = scopeOf(o);
-      await checkAccess(collection, "delete", o);
-      const existing = await getRecord(collection, o.id);
-      return (await removeDocument(collection, scope, existing, collection.trash !== true)) as never;
+      const existing = await accessRecord(collection, "delete", o, o.id);
+      return (await removeDocument(collection, scope, existing, collection.trash !== true, {
+        isPurge: false,
+        source: resolveCallSource(o as TaggedCallContext),
+      })) as never;
     },
 
     async purge(o) {
       await init();
       const collection = requireCollection(o.collection);
       const scope = scopeOf(o);
-      await checkAccess(collection, "delete", o);
       const existing = await requireDb().findById(collection.slug, o.id);
-      if (!existing) throw new XenonError("NOT_FOUND", `Document "${o.id}" not found in "${collection.slug}".`);
-      return (await removeDocument(collection, scope, existing, true)) as never;
+      await checkAccess(collection, "delete", o, false, { id: o.id, record: existing });
+      if (!existing) throw notFound(collection, o.id);
+      return (await removeDocument(collection, scope, existing, true, {
+        isPurge: true,
+        source: resolveCallSource(o as TaggedCallContext),
+      })) as never;
     },
 
     async restore(o) {
       await init();
       const collection = requireCollection(o.collection);
       const scope = scopeOf(o);
-      await checkAccess(collection, "update", o);
       const existing = await requireDb().findById(collection.slug, o.id);
+      await checkAccess(collection, "update", o, false, { id: o.id, record: existing });
       if (!existing?.deletedAt) throw new XenonError("NOT_FOUND", `Document "${o.id}" is not in the trash of "${collection.slug}".`);
       const record = await requireDb().update(collection.slug, existing.id, { deletedAt: null });
       if (!record) throw new XenonError("NOT_FOUND", `Document "${o.id}" not found in "${collection.slug}".`);
       // Back on the site when it is published.
       await notify(collection.slug, record.id, "update", record.status !== "published");
+      await emitEvent({
+        auditAction: "restore",
+        webhookEvents: ["document.restored"],
+        collection: collection.slug,
+        documentId: record.id,
+        slug: record.slug,
+        titleField: collection.admin?.useAsTitle,
+        status: record.status,
+        draft: record.status !== "published",
+        user: scope.user,
+        source: resolveCallSource(o as TaggedCallContext),
+        previousDoc: null,
+        doc: toDoc(collection, record, true),
+        meta: { status: record.status },
+      });
       return (await finishWrite(collection, scope, record, { operation: "restore", draft: true, previousDoc: null })) as never;
     },
 
@@ -865,8 +1120,7 @@ export function createXenon<Cfg extends XenonConfig>(
       await init();
       const collection = requireCollection(o.collection);
       if (isUpload(collection)) throw new XenonError("BAD_REQUEST", `Documents of "${collection.slug}" can't be duplicated (they hold a file).`);
-      await checkAccess(collection, "read", o, true);
-      const source = await getRecord(collection, o.id);
+      const source = await accessRecord(collection, "read", o, o.id, true);
       const copy = withoutUniqueValues(fieldsOf(collection), pruneToFields(collection.fields, source.draftData ?? source.data));
       const data = isRecord(o.data) ? mergeUpdate(collection.fields, copy, o.data as AnyDoc) : copy;
       const { id: _id, data: _data, ...ctx } = o;
@@ -887,7 +1141,7 @@ export function createXenon<Cfg extends XenonConfig>(
     },
 
     async getUser(headers: Headers): Promise<XenonUser | null> {
-      return resolveUser(config, await api.getAuth(), headers);
+      return resolveUser(config, await api.getAuth(), headers, { db: config.db });
     },
 
     async handleAuthRequest(request: Request) {
@@ -911,10 +1165,10 @@ export function createXenon<Cfg extends XenonConfig>(
         throw new XenonError("BAD_REQUEST", `Collection "${collection.slug}" does not support uploads.`);
       }
       const storage = requirePresignedStorage();
-      await checkAccess(collection, o.id !== undefined ? "update" : "create", o);
+      if (o.id === undefined) await checkAccess(collection, "create", o);
 
       if (o.id !== undefined) {
-        const existing = await getRecord(collection, o.id);
+        const existing = await accessRecord(collection, "update", o, o.id);
         const ifUpdatedAt = expectedVersion(o.expectedUpdatedAt);
         if (ifUpdatedAt && existing.updatedAt.getTime() !== ifUpdatedAt.getTime()) throw staleError();
       }
@@ -987,7 +1241,9 @@ export function createXenon<Cfg extends XenonConfig>(
         throw new XenonError("BAD_REQUEST", "Upload token was not issued for updating a document.");
       }
 
-      await checkAccess(collection, targetId !== undefined ? "update" : "create", o);
+      const uploadFilter = targetId !== undefined
+        ? await checkAccess(collection, "update", o, false, { id: targetId })
+        : await checkAccess(collection, "create", o, false, { data: o.data });
       if (o.overrideAccess === false && payload.userId !== (o.user?.id ?? null)) {
         throw new XenonError("FORBIDDEN", "Upload token does not belong to the current user.");
       }
@@ -1022,10 +1278,11 @@ export function createXenon<Cfg extends XenonConfig>(
           const data = await prepareWrite(collection, scope, {
             operation: "create",
             draft: false,
-            input: o.data,
+            input: await createInput(collection, o, o.data),
             originalDoc: null,
             mode: "create",
           });
+          assertCreateMatches(collection, uploadFilter, data, scope.user);
           Object.assign(data, verified.meta, { url: verified.url, [FILE_KEY]: { key: verified.key } });
           const nextSlug = () => uniqueSlug(collection, data);
           const slug = await nextSlug();
@@ -1051,7 +1308,8 @@ export function createXenon<Cfg extends XenonConfig>(
               { path: [], message: "Expected an object" },
             ]);
           }
-          const merged = mergeUpdate(collection.fields, pruneToFields(collection.fields, existing.draftData ?? existing.data), o.data as AnyDoc);
+          const storedData = pruneToFields(collection.fields, existing.draftData ?? existing.data);
+          const merged = await updateInput(collection, o, mergeUpdate(collection.fields, storedData, o.data as AnyDoc), storedData, existing, o.data as AnyDoc);
           previousDoc = originalDocFor(collection, existing);
           const data = await prepareWrite(collection, scope, {
             operation: "update",
@@ -1088,6 +1346,24 @@ export function createXenon<Cfg extends XenonConfig>(
       }
       const operation = targetId === undefined ? "create" : "update";
       await notify(collection.slug, record.id, operation, false);
+      await emitEvent({
+        auditAction: operation,
+        webhookEvents:
+          operation === "create"
+            ? ["document.created", "document.published"]
+            : ["document.updated", "document.published"],
+        collection: collection.slug,
+        documentId: record.id,
+        slug: record.slug,
+        titleField: collection.admin?.useAsTitle,
+        status: record.status,
+        draft: false,
+        user: scope.user,
+        source: resolveCallSource(o as TaggedCallContext),
+        previousDoc,
+        doc: toDoc(collection, record, false),
+        meta: { draft: false, upload: true },
+      });
       return (await finishWrite(collection, scope, record, { operation, draft: false, previousDoc })) as never;
     },
   };

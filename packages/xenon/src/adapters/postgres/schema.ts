@@ -1,5 +1,6 @@
 import { sql } from "drizzle-orm";
 import { customType, index, jsonb, pgTable, text, timestamp, uniqueIndex } from "drizzle-orm/pg-core";
+import type { ApiKeyScopes } from "../../core/types";
 
 const tsvector = customType<{ data: string }>({
   dataType() {
@@ -52,6 +53,25 @@ export const xenonVersions = pgTable(
   (t) => [index("xenon_versions_document_idx").on(t.collection, t.documentId, t.createdAt)],
 );
 
+/** API keys created in the admin (#19). Only the SHA-256 hash of a key is stored. */
+export const xenonApiKeys = pgTable(
+  "xenon_api_keys",
+  {
+    id: text("id").primaryKey(),
+    name: text("name").notNull(),
+    prefix: text("prefix").notNull(),
+    hash: text("hash").notNull(),
+    role: text("role").notNull(),
+    scopes: jsonb("scopes").$type<ApiKeyScopes | null>(),
+    createdBy: text("created_by"),
+    createdAt: timestamp("created_at", { withTimezone: true, mode: "date" }).notNull().defaultNow(),
+    expiresAt: timestamp("expires_at", { withTimezone: true, mode: "date" }),
+    lastUsedAt: timestamp("last_used_at", { withTimezone: true, mode: "date" }),
+    revokedAt: timestamp("revoked_at", { withTimezone: true, mode: "date" }),
+  },
+  (t) => [uniqueIndex("xenon_api_keys_hash_idx").on(t.hash)],
+);
+
 /** Idempotent DDL matching `xenonDocuments` (no drizzle-kit needed at runtime). */
 export const DOCUMENTS_DDL = [
   `CREATE TABLE IF NOT EXISTS "xenon_documents" (
@@ -100,4 +120,19 @@ export const DOCUMENTS_DDL = [
     ON "xenon_documents" USING gin ("search_vector")`,
   `CREATE INDEX IF NOT EXISTS "xenon_documents_draft_search_vector_gin_idx"
     ON "xenon_documents" USING gin ("draft_search_vector")`,
+  // API keys (#19).
+  `CREATE TABLE IF NOT EXISTS "xenon_api_keys" (
+    "id" text PRIMARY KEY,
+    "name" text NOT NULL,
+    "prefix" text NOT NULL,
+    "hash" text NOT NULL,
+    "role" text NOT NULL,
+    "scopes" jsonb,
+    "created_by" text,
+    "created_at" timestamptz NOT NULL DEFAULT now(),
+    "expires_at" timestamptz,
+    "last_used_at" timestamptz,
+    "revoked_at" timestamptz
+  )`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS "xenon_api_keys_hash_idx" ON "xenon_api_keys" ("hash")`,
 ];

@@ -1,7 +1,8 @@
-import type { DatabaseAdapter, DocumentRecord, FieldIndexSpec, FieldIndexType } from "../adapters/types";
+import type { DatabaseAdapter, DocumentRecord, FieldIndexSpec, FieldIndexType, Where } from "../adapters/types";
 import { XenonError } from "../core/errors";
 import type { AnyCollection, Field, FieldsMap, RuntimePopulate, RuntimeSelect } from "../core/types";
 import { SYSTEM_KEYS, UPLOAD_KEYS } from "../core/types";
+import { hasFieldAccess } from "./field-access";
 import { replaceContents } from "./hooks";
 
 type AnyDoc = Record<string, unknown>;
@@ -281,7 +282,7 @@ export function populatesRestrictedCollection(
     return true;
   }
   for (const target of targets) {
-    if (target.access?.read) return true;
+    if (target.access?.read || hasFieldAccess(target.fields)) return true;
   }
   return false;
 }
@@ -553,6 +554,8 @@ export async function populateDocs(args: {
    * nested `select`). The result replaces the document's contents in place.
    */
   afterRead?: (collection: AnyCollection, doc: AnyDoc) => Promise<AnyDoc>;
+  /** Row-level read access filters per target collection; non-matching documents read as missing. */
+  filters?: Map<string, Where>;
 }): Promise<void> {
   if (!args.docs.length) return;
   const recordCache = new Map<string, Map<string, DocumentRecord | null>>();
@@ -579,7 +582,9 @@ export async function populateDocs(args: {
             const { docs } = await args.db.find({
               collection: targetSlug,
               source,
-              where: { id: { in: chunk } },
+              where: args.filters?.has(targetSlug)
+                ? { and: [{ id: { in: chunk } }, args.filters.get(targetSlug)!] }
+                : { id: { in: chunk } },
               limit: 0,
             });
             for (const rec of docs) cache.set(rec.id, rec);

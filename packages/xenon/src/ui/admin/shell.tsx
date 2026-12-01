@@ -43,7 +43,7 @@ import { ElementMark } from "./brand";
 import { CommandPalette } from "./command-palette";
 import { guardNavigation } from "./dirty-guard";
 import { initials } from "./format";
-import { type AdminTheme, useAdminRuntime } from "./runtime";
+import { type AdminTheme, useAdminRuntime, useRoleLabel } from "./runtime";
 import { AvatarStack, dedupe, displayName, leavePresence, PersonAvatar, usePresence } from "./presence";
 import { type Crumb, useShellBarContent } from "./shell-bar";
 import type { PresencePeer } from "../../adapters/types";
@@ -156,6 +156,7 @@ function SearchButton({ onOpen }: { onOpen: () => void }) {
 function UserMenu() {
   const { user, basePath } = useAdmin();
   const { theme, setTheme, run } = useAdminRuntime();
+  const roleLabel = useRoleLabel();
   const router = useAdminRouter();
 
   async function signOut() {
@@ -180,7 +181,7 @@ function UserMenu() {
         </Avatar>
         <span className="xe:min-w-0 xe:flex-1">
           <span className="xe:block xe:truncate xe:text-[13px] xe:font-medium xe:leading-tight">{user.name || user.email}</span>
-          <span className="xe:block xe:truncate xe:text-xs xe:leading-tight xe:text-muted-foreground">{user.role === "admin" ? "Admin" : "Editor"}</span>
+          <span className="xe:block xe:truncate xe:text-xs xe:leading-tight xe:text-muted-foreground">{roleLabel(user.role)}</span>
         </span>
         <RiArrowUpDownLine className="xe:size-3.5 xe:text-muted-foreground" />
       </DropdownMenuTrigger>

@@ -31,7 +31,7 @@ The configuration ties together collections, database adapters, storage provider
 | `collections` | `readonly Collection[]` | Required | Tuple array of declared collection schemas. |
 | `db` | `DatabaseAdapter` | `undefined` | Database adapter: `postgresAdapter`, `pgliteAdapter` or `drizzleAdapter`. |
 | `storage` | `StorageAdapter` | `undefined` | Storage adapter instance (`LocalStorageAdapter` or `S3StorageAdapter`). |
-| `auth` | `XenonAuthConfig` | `{}` | Authentication options including secret and static API keys. |
+| `auth` | `XenonAuthConfig` | `{}` | Authentication options: `secret`, `baseURL`, `trustedOrigins`, custom `roles` and static `apiKeys`. |
 | `admin` | `{ path?: string }` | `{ path: "/admin" }` | Base path where the admin UI is mounted. |
 | `api` | `{ path?: string }` | `{ path: "/api/xenon" }` | Base path where REST and auth endpoints are mounted. |
 | `presence` | `PresenceStore \| false` | `memoryPresence()` | Presence store for document soft locks. Set to `false` to disable. |

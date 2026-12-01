@@ -1,0 +1,82 @@
+---
+title: Audit log
+description: Track every editorial create, update, publish, unpublish, delete, restore, and purge event with actor attribution and retention cleanup.
+---
+
+## Overview
+
+XenonCMS records an editorial audit trail automatically whenever a database adapter is configured. Each entry captures who performed the action, which collection or global changed, the document title and slug at write time, the write source (`admin`, `api`, `cron`, or `local`), and which top-level fields changed.
+
+- **On by default**: no setup required; set `auditLog: false` in `xenon.config.ts` to turn it off.
+- **No read or autosave noise**: reads and editor background autosaves (`autosave: true`) are never logged.
+- **Retention**: entries older than 90 days are pruned automatically when your cron endpoint (`{api}/_cron` or `{api}/_cron/webhooks`) runs.
+
+## Configuration
+
+```ts title="src/xenon.config.ts"
+import { defineConfig } from "xenon-cms";
+
+export default defineConfig({
+  collections: [/* ... */],
+  auditLog: {
+    enabled: true,
+    retentionDays: 90, // Set `null` or `0` to retain entries forever
+    excludeCollections: ["ephemeral-logs"],
+    trackChanges: true, // Records top-level changed field keys in `meta.changedFields`
+  },
+});
+```
+
+## Querying the audit log
+
+### Admin UI
+
+Admins can browse and filter the timeline by collection, action, and actor ID in **Settings -> Audit log**.
+
+### Local API
+
+```ts
+const page = await xenon.findAuditLogs({
+  collection: "posts",
+  action: "publish",
+  limit: 25,
+  page: 1,
+});
+```
+
+Each entry includes:
+
+- `action`: `"create" | "update" | "publish" | "unpublish" | "delete" | "restore" | "purge"`
+- `collection`, `documentId`, `documentSlug`, `documentTitle`
+- `actor`: `{ id, email, name, role }` (or `null` for trusted system writes). API-key actors are recorded as `{ id: "apikey:<id>", email: "", name, role }` with `source: "api"`.
+- `source`: `"admin" | "api" | "local" | "cron"`
+- `meta`: compact metadata such as `{ draft, changedFields, global, permanent }`
+- `createdAt`: ISO-8601 timestamp
+
+### REST API
+
+Admins can query the audit log over HTTP:
+
+```bash
+GET /api/xenon/_audit?collection=posts&action=publish&limit=25&page=1
+Authorization: Bearer <admin-api-key>
+```
+
+Supported query parameters: `collection`, `documentId`, `actorId`, `action`, `from` (ISO-8601), `to` (ISO-8601), `limit` (max 100), and `page`.
+
+## Pruning old entries
+
+To prune entries outside of cron, call `xenon.pruneAuditLogs()`:
+
+```ts
+const deleted = await xenon.pruneAuditLogs(); // Uses `auditLog.retentionDays`
+```
+
+## Next steps
+
+<Cards>
+
+  <Card href="/docs/guides/webhooks" title="Webhooks" />
+  <Card href="/docs/guides/rest-api" title="Using the REST API" />
+
+</Cards>

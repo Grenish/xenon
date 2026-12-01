@@ -1,4 +1,4 @@
-import type { WhereOperators } from "./types";
+import type { DocumentRecord, Where, WhereOperators } from "./types";
 
 /*
  * Pure, in-process evaluation of the adapter `Where` operators (CONTRACTS §2.1), mirroring the
@@ -85,3 +85,43 @@ export function matchesOperators(value: unknown, operators: WhereOperators, date
   }
   return true;
 }
+
+const systemKeys = new Set(["id", "slug", "status", "createdAt", "updatedAt"]);
+
+export function getPathValue(data: Record<string, unknown>, path: readonly string[]): unknown {
+  let current: unknown = data;
+  for (const segment of path) {
+    if (
+      typeof current !== "object" ||
+      current === null ||
+      Array.isArray(current) ||
+      !Object.hasOwn(current, segment)
+    ) {
+      return undefined;
+    }
+    current = (current as Record<string, unknown>)[segment];
+  }
+  return current;
+}
+
+export function valueFor(record: DocumentRecord, key: string, source: "published" | "draft"): unknown {
+  if (key === "createdAt" || key === "updatedAt") return record[key].toISOString();
+  if (systemKeys.has(key)) return record[key as keyof DocumentRecord];
+  const data = source === "draft" ? record.draftData ?? record.data : record.data;
+  if (!key.includes(".")) return Object.hasOwn(data, key) ? data[key] : undefined;
+  const parts = key.split(".");
+  if (parts.some((p) => !p)) return undefined;
+  return getPathValue(data, parts);
+}
+
+/** Whether `record` (read from `source`) satisfies `where`, with the same semantics as the Postgres compiler. */
+export function matchesWhere(record: DocumentRecord, where: Where, source: "published" | "draft"): boolean {
+  return Object.entries(where).every(([key, operators]) => {
+    if (operators === undefined) return true;
+    if (key === "and") return Array.isArray(operators) && operators.every((part) => matchesWhere(record, part, source));
+    if (key === "or") return Array.isArray(operators) && operators.some((part) => matchesWhere(record, part, source));
+    if (!operators || Array.isArray(operators)) return false;
+    return matchesOperators(valueFor(record, key, source), operators, key === "createdAt" || key === "updatedAt");
+  });
+}
+

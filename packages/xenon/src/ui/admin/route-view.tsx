@@ -1,8 +1,9 @@
 "use client";
-import type { ReactNode } from "react";
+import { type ReactNode, useMemo } from "react";
 import type { AdminRouteData } from "../../http/admin-loader";
 import { DocumentEditor } from "../form/document-editor";
 import { GlobalEditor } from "../form/global-editor";
+import { applyFieldAccess, type ClientCollection, type ClientFieldAccess, type ClientGlobal } from "../shared/client-config";
 import { AdminLink } from "../shared/router";
 import { adminRoutes } from "../shared/services";
 import { AuthScreen } from "./auth-screen";
@@ -28,6 +29,22 @@ function Notice({ title, body }: { title: string; body: string }): ReactNode {
       </AdminLink>
     </section>
   );
+}
+
+/** The collection / global with the user's field-level access applied (hidden / read-only fields). */
+function useFieldAccess<T extends ClientCollection | ClientGlobal>(config: T, access: ClientFieldAccess | undefined): T {
+  return useMemo(() => {
+    const fields = applyFieldAccess(config.fields, access);
+    return fields === config.fields ? config : { ...config, fields };
+  }, [config, access]);
+}
+
+function DocumentView({ collection, doc, access }: { collection: ClientCollection; doc: Parameters<typeof DocumentEditor>[0]["doc"]; access?: ClientFieldAccess }): ReactNode {
+  return <DocumentEditor collection={useFieldAccess(collection, access)} doc={doc} />;
+}
+
+function GlobalView({ global, doc, access }: { global: ClientGlobal; doc: Parameters<typeof GlobalEditor>[0]["doc"]; access?: ClientFieldAccess }): ReactNode {
+  return <GlobalEditor global={useFieldAccess(global, access)} doc={doc} />;
 }
 
 /**
@@ -67,12 +84,22 @@ export function AdminRouteView({ data }: { data: AdminViewData }): ReactNode {
         />
       );
     case "document-new":
-      return <DocumentEditor key={`new:${data.collection.slug}`} collection={data.collection} doc={null} />;
+      return <DocumentView key={`new:${data.collection.slug}`} collection={data.collection} doc={null} access={data.fieldAccess} />;
     case "document-edit":
-      return <DocumentEditor key={data.doc.id} collection={data.collection} doc={data.doc} />;
+      return <DocumentView key={data.doc.id} collection={data.collection} doc={data.doc} access={data.fieldAccess} />;
     case "global-edit":
-      return <GlobalEditor key={data.global.slug} global={data.global} doc={data.doc} />;
+      return <GlobalView key={data.global.slug} global={data.global} doc={data.doc} access={data.fieldAccess} />;
     case "settings":
-      return <SettingsView tab={data.tab} users={data.users} sessions={data.sessions} />;
+      return (
+        <SettingsView
+          tab={data.tab}
+          users={data.users}
+          sessions={data.sessions}
+          apiKeys={data.apiKeys}
+          webhooks={data.webhooks}
+          webhookDeliveries={data.webhookDeliveries}
+          auditLogs={data.auditLogs}
+        />
+      );
   }
 }

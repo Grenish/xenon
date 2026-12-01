@@ -3,6 +3,7 @@ import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { and, asc, count, desc, eq, gte, inArray, isNotNull, lte, or, sql } from "drizzle-orm";
 import type { PgDatabase } from "drizzle-orm/pg-core";
 import {
+  type ApiKeyRecord,
   type CollectionSummary,
   type CreateRecordInput,
   type CreateVersionInput,
@@ -23,7 +24,9 @@ import {
 } from "../types";
 import { fallbackSearchText } from "../search";
 import { authDDL, authDrizzleSchema } from "./auth-schema";
-import { DOCUMENTS_DDL, xenonDocuments as t, xenonVersions as v } from "./schema";
+import { createPostgresPlatformMethods } from "./platform";
+import { PLATFORM_DDL } from "./platform-schema";
+import { DOCUMENTS_DDL, xenonApiKeys as k, xenonDocuments as t, xenonVersions as v } from "./schema";
 import { compileSearchFilter, compileSearchQuery, compileSearchRankOrder } from "./search";
 import { compileOrderBy, compileWhere, pgStringLiteral } from "./where";
 
@@ -276,6 +279,7 @@ export function createDatabaseAdapter(connect: () => Promise<Connection>): Datab
       baseInitPromise ??= (async () => {
         conn ??= await connect();
         await initializeSchema(conn.db, DOCUMENTS_DDL);
+        await initializeSchema(conn.db, PLATFORM_DDL);
       })().catch((err) => {
         baseInitPromise = null;
         throw err;
@@ -505,6 +509,41 @@ export function createDatabaseAdapter(connect: () => Promise<Connection>): Datab
       return row ? toVersion(row as VersionRow) : null;
     },
 
+    async createApiKey(input) {
+      const [row] = await db()
+        .insert(k)
+        .values({ id: crypto.randomUUID(), ...input })
+        .returning();
+      return row as ApiKeyRecord;
+    },
+
+    async findApiKeyByHash(hash) {
+      const [row] = await db().select().from(k).where(eq(k.hash, hash)).limit(1);
+      return (row as ApiKeyRecord | undefined) ?? null;
+    },
+
+    async listApiKeys() {
+      return (await db().select().from(k).orderBy(desc(k.createdAt), asc(k.id))) as ApiKeyRecord[];
+    },
+
+    async updateApiKey(id, patch) {
+      const set: Partial<typeof k.$inferInsert> = {};
+      if (patch.name !== undefined) set.name = patch.name;
+      if (patch.lastUsedAt !== undefined) set.lastUsedAt = patch.lastUsedAt;
+      if (patch.revokedAt !== undefined) set.revokedAt = patch.revokedAt;
+      if (!Object.keys(set).length) {
+        const [row] = await db().select().from(k).where(eq(k.id, id)).limit(1);
+        return (row as ApiKeyRecord | undefined) ?? null;
+      }
+      const [row] = await db().update(k).set(set).where(eq(k.id, id)).returning();
+      return (row as ApiKeyRecord | undefined) ?? null;
+    },
+
+    async deleteApiKey(id) {
+      const rows = await db().delete(k).where(eq(k.id, id)).returning({ id: k.id });
+      return rows.length > 0;
+    },
+
     async deleteVersions(collection, documentId, options) {
       const keep = Math.max(0, Math.floor(options?.keep ?? 0));
       const condition = and(eq(v.collection, collection), eq(v.documentId, documentId));
@@ -586,6 +625,8 @@ export function createDatabaseAdapter(connect: () => Promise<Connection>): Datab
       await initializeSchema(db(), authDDL(authOptions));
       return drizzleAdapter(db(), { provider: "pg", schema: authDrizzleSchema(authOptions) });
     },
+
+    ...createPostgresPlatformMethods(db),
 
     async close() {
       await conn?.close();

@@ -1,5 +1,7 @@
 import { summarizeRecords, workingData } from "../adapters/summary";
-import type { CollectionSummary, DocumentRecord, SummarizeArgs } from "../adapters/types";
+import type { CollectionSummary, DocumentRecord, SummarizeArgs, Where } from "../adapters/types";
+import { evaluateAccess } from "../server/access";
+import { deniedFields, hasFieldAccess, stripFields } from "../server/field-access";
 import type { XenonConfig, XenonUser } from "../core/types";
 import type { XenonInstance } from "../server/types";
 import type { DashboardCollection, DashboardData, DashboardDoc, DashboardMedia } from "../ui/shared/services";
@@ -33,9 +35,10 @@ export async function loadDashboard(xenon: XenonInstance, config: XenonConfig, u
   const media: DashboardMedia[] = [];
 
   for (const collection of config.collections) {
+    let rule: true | Where;
     try {
-      // Throws FORBIDDEN when this user may not read drafts of the collection.
-      await xenon.find({ collection: collection.slug, draft: true, limit: 1, user, overrideAccess: false });
+      // Throws when this user may not read drafts of the collection; a `Where` limits the figures to matching rows.
+      rule = await evaluateAccess("collections", collection.slug, collection.access?.read, "read", { user }, true);
     } catch {
       continue;
     }
@@ -47,7 +50,17 @@ export async function loadDashboard(xenon: XenonInstance, config: XenonConfig, u
       recent: RECENT_SIZE,
       attention: drafts ? LIST_SIZE : 0,
       images: upload ? MEDIA_SIZE : 0,
-    });
+    }, rule === true ? undefined : rule);
+    // Field-level read access: titles never show a field the user can't read.
+    const readable = async (record: DocumentRecord): Promise<DocumentRecord> => {
+      if (!hasFieldAccess(collection.fields)) return record;
+      const data = structuredClone(workingData(record));
+      const denied = await deniedFields(collection.fields, "read", { user, id: record.id, doc: { id: record.id, ...data } });
+      return { ...record, data: stripFields(collection.fields, data, denied), draftData: null };
+    };
+    summary.recent = await Promise.all(summary.recent.map(readable));
+    summary.attention = await Promise.all(summary.attention.map(readable));
+    summary.images = await Promise.all(summary.images.map(readable));
     collections.push({
       slug: collection.slug,
       total: summary.total,
@@ -86,11 +99,12 @@ export async function loadDashboard(xenon: XenonInstance, config: XenonConfig, u
   };
 }
 
-async function summarize(config: XenonConfig, args: SummarizeArgs): Promise<CollectionSummary> {
+async function summarize(config: XenonConfig, args: SummarizeArgs, where?: Where): Promise<CollectionSummary> {
   const db = config.db;
   if (!db) return summarizeRecords([], args);
-  if (db.summarize) return db.summarize(args);
-  return summarizeRecords((await db.find({ collection: args.collection, source: "draft", limit: 0 })).docs, args);
+  // A row-level rule needs the filtered rows; the adapter's aggregate fast path covers whole collections only.
+  if (db.summarize && !where) return db.summarize(args);
+  return summarizeRecords((await db.find({ collection: args.collection, source: "draft", where, limit: 0 })).docs, args);
 }
 
 /** The file's current public URL, derived like `toDoc()` does (so a changed `publicUrl`/`baseUrl` applies). */

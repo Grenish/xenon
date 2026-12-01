@@ -4,9 +4,21 @@
 export { createXenon, slugify } from "./xenon";
 export type { CreateXenonInternalOptions } from "./xenon";
 export type * from "./types";
-export { createXenonAuth, resolveUser, toRole, xenonAuthOptions, AUTH_MODELS } from "../auth";
+export { createXenonAuth, generateApiKey, hashApiKey, resolveUser, toRole, xenonAuthOptions, AUTH_MODELS } from "../auth";
 export { memoryPresence, PRESENCE_TTL_MS } from "./presence";
 export type { MemoryPresenceStore } from "./presence";
+export { postgresPresence } from "../adapters/postgres/presence";
+export type { PostgresPresenceOptions, PostgresPresenceStore } from "../adapters/postgres/presence";
+export {
+  DEFAULT_WEBHOOK_TOLERANCE_SECONDS,
+  signWebhookPayload,
+  verifyWebhookSignature,
+  WEBHOOK_ATTEMPT_HEADER,
+  WEBHOOK_DELIVERY_HEADER,
+  WEBHOOK_EVENT_HEADER,
+  WEBHOOK_SIGNATURE_HEADER,
+} from "../core/webhook-signature";
+export type { SignedWebhookPayload, VerifyWebhookSignatureOptions } from "../core/webhook-signature";
 export { searchTextFor } from "./search";
 export {
   buildPreviewCookie,

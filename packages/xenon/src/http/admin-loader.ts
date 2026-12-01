@@ -3,25 +3,33 @@ import { resolveSecret } from "../auth";
 import { isXenonError } from "../core/errors";
 import { type AnyGlobal, getGlobal } from "../core/global";
 import {
+  type AccessFn,
   type AnyCollection,
+  type FieldsMap,
   SYSTEM_KEYS,
   type SystemFields,
   UPLOAD_KEYS,
   type XenonConfig,
   type XenonUser,
 } from "../core/types";
+import { roleOptions, type RoleOption } from "../core/roles";
+import { type AccessOp, evaluateAccess } from "../server/access";
+import { deniedFields, deniedPaths, hasFieldAccess } from "../server/field-access";
 import { signPresenceToken } from "../server/presence";
-import type { XenonInstance } from "../server/types";
+import type { ApiKeyInfo, XenonInstance } from "../server/types";
 import { type ClientCollection, type ClientGlobal, toClientCollection, toClientGlobal } from "../ui/shared/client-config";
 import { type ListFilter, listFiltersToWhere, parseListFilters } from "../ui/shared/list-filters";
 import {
   type AccountSession,
+  type AdminAuditLogPage,
   type AdminDoc,
   type AdminListRow,
   adminRoutes,
   type AdminTeamMember,
   type AdminTheme,
   type AdminUserInfo,
+  type AdminWebhookDeliveryPage,
+  type AdminWebhookEndpoint,
   type DashboardData,
   type SettingsTab,
 } from "../ui/shared/services";
@@ -55,6 +63,18 @@ export interface AdminShellPayload {
   presenceToken: string | null;
   /** `true` when the configured storage adapter supports direct presigned uploads. */
   presignedUploads?: boolean;
+  /** Roles users and API keys can have (`admin`, `editor`, then `auth.roles`). */
+  roles?: RoleOption[];
+  /** `true` when the database adapter stores API keys (Settings → API keys). */
+  apiKeys?: boolean;
+}
+
+/** Field-level access for the current user on one document, as schema paths (`seo.title`, `items.caption`). */
+export interface AdminFieldAccess {
+  /** Fields the user can't read: not shown. */
+  hidden: string[];
+  /** Fields the user can't set on this document: shown read-only. */
+  readOnly: string[];
 }
 
 export type AdminRouteData =
@@ -77,18 +97,21 @@ export type AdminRouteData =
   | {
       kind: "document-new";
       collection: ClientCollection;
+      fieldAccess?: AdminFieldAccess;
       shell: AdminShellPayload;
     }
   | {
       kind: "document-edit";
       collection: ClientCollection;
       doc: AdminDoc;
+      fieldAccess?: AdminFieldAccess;
       shell: AdminShellPayload;
     }
   | {
       kind: "global-edit";
       global: ClientGlobal;
       doc: AdminDoc | null;
+      fieldAccess?: AdminFieldAccess;
       shell: AdminShellPayload;
     }
   | {
@@ -96,8 +119,26 @@ export type AdminRouteData =
       tab: SettingsTab;
       users: AdminTeamMember[];
       sessions: AccountSession[];
+      /** Settings → API keys (admins only). */
+      apiKeys?: ApiKeyInfo[];
+      webhooks?: AdminWebhookEndpoint[];
+      webhookDeliveries?: AdminWebhookDeliveryPage | null;
+      auditLogs?: AdminAuditLogPage | null;
       shell: AdminShellPayload;
     };
+
+/** Field-level access of `user` on a document (`doc`: stored values, read with full access), or `undefined` when no field declares any. */
+async function fieldAccessFor(
+  fields: FieldsMap,
+  user: XenonUser,
+  mode: "create" | "update",
+  doc?: Record<string, unknown> | null,
+): Promise<AdminFieldAccess | undefined> {
+  if (!hasFieldAccess(fields)) return undefined;
+  const args = doc ? { user, id: doc.id as string, doc } : { user };
+  const [read, write] = await Promise.all([deniedFields(fields, "read", args), deniedFields(fields, mode, args)]);
+  return { hidden: deniedPaths(fields, read), readOnly: deniedPaths(fields, write) };
+}
 
 export interface LoadAdminDataOptions {
   config: XenonConfig;
@@ -151,10 +192,19 @@ export function resolveAdminSort(collection: AnyCollection, sort: string | undef
   return "-updatedAt";
 }
 
+/** Whether an access rule lets `user` do `op` on at least some documents (`true` or a `Where`). */
+async function allows(kind: "collections" | "globals", slug: string, fn: AccessFn | undefined, op: AccessOp, user: XenonUser): Promise<boolean> {
+  try {
+    await evaluateAccess(kind, slug, fn, op, { user }, false);
+    return true;
+  } catch (err) {
+    if (isXenonError(err) && (err.code === "FORBIDDEN" || err.code === "UNAUTHORIZED")) return false;
+    throw err;
+  }
+}
+
 export async function canReadCollection(collection: AnyCollection, user: XenonUser): Promise<boolean> {
-  const fn = collection.access?.read;
-  if (!fn) return true;
-  return Boolean(await fn({ user }));
+  return allows("collections", collection.slug, collection.access?.read, "read", user);
 }
 
 export async function filterReadableCollections(config: XenonConfig, user: XenonUser): Promise<AnyCollection[]> {
@@ -163,9 +213,7 @@ export async function filterReadableCollections(config: XenonConfig, user: Xenon
 }
 
 export async function canReadGlobal(global: AnyGlobal, user: XenonUser): Promise<boolean> {
-  const fn = global.access?.read;
-  if (!fn) return true;
-  return Boolean(await fn({ user }));
+  return allows("globals", global.slug, global.access?.read, "read", user);
 }
 
 export async function filterReadableGlobals(config: XenonConfig, user: XenonUser): Promise<AnyGlobal[]> {
@@ -298,6 +346,8 @@ export async function loadAdminData(options: LoadAdminDataOptions): Promise<Admi
     user: userInfo,
     presenceToken,
     presignedUploads: xenon.supportsPresignedUploads,
+    roles: roleOptions(config),
+    apiKeys: xenon.supportsApiKeys,
   };
 
   // ------------------------------------------------------------------ dashboard
@@ -315,17 +365,19 @@ export async function loadAdminData(options: LoadAdminDataOptions): Promise<Admi
     }
 
     if (id === "new") {
-      const canCreate = collection.access?.create ? Boolean(await collection.access.create({ user })) : true;
+      const canCreate = await allows("collections", collection.slug, collection.access?.create, "create", user);
       if (!canCreate) {
         return { kind: "access-denied", label: `new ${client.labels.plural.toLowerCase()}`, shell };
       }
-      return { kind: "document-new", collection: client, shell };
+      return { kind: "document-new", collection: client, fieldAccess: await fieldAccessFor(collection.fields, user, "create"), shell };
     }
     if (id) {
       try {
         const doc = await loadAdminDoc(xenon, config, slug, id, user);
         if (!doc) return { kind: "not-found", shell };
-        return { kind: "document-edit", collection: client, doc, shell };
+        const stored = hasFieldAccess(collection.fields) ? await xenon.findById({ collection: slug, id, draft: true }) : null;
+        const fieldAccess = await fieldAccessFor(collection.fields, user, "update", stored as Record<string, unknown> | null);
+        return { kind: "document-edit", collection: client, doc, fieldAccess, shell };
       } catch (err) {
         if (isXenonError(err) && err.code === "FORBIDDEN") {
           return { kind: "access-denied", label: client.labels.plural.toLowerCase(), shell };
@@ -396,7 +448,9 @@ export async function loadAdminData(options: LoadAdminDataOptions): Promise<Admi
     }
     try {
       const doc = await loadAdminGlobal(xenon, config, slug, user);
-      return { kind: "global-edit", global: clientGlobal, doc, shell };
+      const stored = hasFieldAccess(global.fields) ? await xenon.getGlobal({ slug, draft: true }) : null;
+      const fieldAccess = await fieldAccessFor(global.fields, user, "update", stored as Record<string, unknown> | null);
+      return { kind: "global-edit", global: clientGlobal, doc, fieldAccess, shell };
     } catch (err) {
       if (isXenonError(err) && err.code === "FORBIDDEN") {
         return { kind: "access-denied", label: clientGlobal.label.toLowerCase(), shell };
@@ -410,17 +464,34 @@ export async function loadAdminData(options: LoadAdminDataOptions): Promise<Admi
   if (section === "users" && !slug) return { kind: "redirect", to: adminRoutes.settings(base, "team"), status: 302 };
   if (section === "settings" && !id) {
     const tab = (slug ?? "profile") as SettingsTab;
-    if (!["profile", "appearance", "team"].includes(tab)) return { kind: "not-found", shell };
-    if (tab === "team" && user.role !== "admin") return { kind: "redirect", to: adminRoutes.settings(base), status: 302 };
-    const [users, sessions] = await Promise.all([
+    if (!["profile", "appearance", "team", "api-keys", "webhooks", "audit"].includes(tab)) return { kind: "not-found", shell };
+    if ((tab === "team" || tab === "api-keys" || tab === "webhooks" || tab === "audit") && String(user.role) !== "admin") {
+      return { kind: "redirect", to: adminRoutes.settings(base), status: 302 };
+    }
+    if (tab === "api-keys" && !xenon.supportsApiKeys) return { kind: "not-found", shell };
+    const [users, sessions, apiKeys, webhooks, webhookDeliveries, auditLogs] = await Promise.all([
       tab === "team" ? dispatchAdminAction(config, { type: "users.list" }, headers, { xenon }) : null,
       tab === "profile" ? dispatchAdminAction(config, { type: "account.sessions" }, headers, { xenon }) : null,
+      tab === "api-keys" ? dispatchAdminAction(config, { type: "apiKeys.list" }, headers, { xenon }) : null,
+      tab === "webhooks" ? dispatchAdminAction(config, { type: "webhooks.list" }, headers, { xenon }) : null,
+      tab === "webhooks" ? dispatchAdminAction(config, { type: "webhooks.deliveries", page: 1, limit: 20 }, headers, { xenon }) : null,
+      tab === "audit" ? dispatchAdminAction(config, { type: "audit.list", page: 1, limit: 25 }, headers, { xenon }) : null,
     ]);
     return {
       kind: "settings",
       tab,
       users: users?.ok ? (users.data as AdminTeamMember[]) : [],
       sessions: sessions?.ok ? (sessions.data as AccountSession[]) : [],
+      ...(tab === "api-keys" ? { apiKeys: apiKeys?.ok ? (apiKeys.data as ApiKeyInfo[]) : [] } : {}),
+      ...(tab === "webhooks"
+        ? {
+            webhooks: webhooks?.ok ? (webhooks.data as AdminWebhookEndpoint[]) : [],
+            webhookDeliveries: webhookDeliveries?.ok ? (webhookDeliveries.data as AdminWebhookDeliveryPage) : null,
+          }
+        : {}),
+      ...(tab === "audit"
+        ? { auditLogs: auditLogs?.ok ? (auditLogs.data as AdminAuditLogPage) : null }
+        : {}),
       shell,
     };
   }

@@ -1,6 +1,6 @@
 ---
 title: Presence and soft locks
-description: Prevent concurrent edit collisions with live user presence tracking and soft locking in the Xenon admin.
+description: Prevent concurrent edit collisions with live user presence tracking and soft locking across single-node, Postgres, and Redis deployments.
 ---
 
 ## Soft locking overview
@@ -33,22 +33,72 @@ Configure or disable the presence subsystem in `xenon.config.ts`:
 
 | Value | Behavior |
 | --- | --- |
-| `memoryPresence()` | Default. Stores presence in process memory with zero database queries. |
+| `memoryPresence()` | Default. Stores presence in process memory with zero database queries (single server instance). |
+| `postgresPresence()` | Shared Postgres-backed store (`xenon_presence` table) with zero extra infrastructure. Works across serverless functions, containers, and Cloudflare Workers. |
+| `redisPresence(...)` | Shared Redis / Upstash REST store (`xenon-cms/presence/redis`) using an atomic Lua script for single-round-trip lock resolution. |
 | `false` | Completely disables the presence endpoint and admin collaboration indicators. |
 
 Presence sessions expire automatically after 90 seconds without a heartbeat. When a user closes their browser tab or navigates away, a leave notification immediately releases the soft lock.
 
-<Callout>
+## Postgres presence store (zero extra infra)
 
-The default `memoryPresence()` runs in-memory per server process. Multi-instance serverless or cluster deployments running across multiple servers require a shared presence store to synchronize locks across nodes.
+For multi-instance or serverless deployments (Vercel, Fly, Cloudflare Workers) that already use PostgreSQL, pass `postgresPresence()` from `xenon-cms/server` (also exported from `xenon-cms/postgres`, `xenon-cms/drizzle`, and `xenon-cms/pglite`):
 
-</Callout>
+```ts title="src/xenon.config.ts"
+import { defineConfig } from "xenon-cms";
+import { postgresAdapter, postgresPresence } from "xenon-cms/postgres";
+
+export default defineConfig({
+  collections: [/* ... */],
+  db: postgresAdapter({ connectionString: process.env.DATABASE_URL! }),
+  // Automatically reuses `config.db` and the `xenon_presence` table
+  presence: postgresPresence(),
+});
+```
+
+`postgresPresence()` uses per-document transactional advisory locks (`pg_advisory_xact_lock`) plus a partial unique index (`xenon_presence_one_editor_per_doc_idx`) so concurrent beats and lock takeovers are strictly atomic across instances, and expired tabs are pruned automatically on each heartbeat.
+
+You can also pass an explicit `{ db }` (a Xenon `DatabaseAdapter` or Drizzle `PgDatabase`) or `{ connectionString }` if you want presence on a separate pool.
+
+## Redis and Upstash presence store
+
+For high-frequency multi-editor teams that want to keep heartbeats off Postgres, import `redisPresence` from `xenon-cms/presence/redis`. It executes prune, lock resolution, atomic takeover, and TTL refresh in a single Redis Lua script.
+
+### Upstash Redis REST (zero dependencies)
+
+```ts title="src/xenon.config.ts"
+import { defineConfig } from "xenon-cms";
+import { redisPresence } from "xenon-cms/presence/redis";
+
+export default defineConfig({
+  collections: [/* ... */],
+  presence: redisPresence({
+    url: process.env.UPSTASH_REDIS_REST_URL!,
+    token: process.env.UPSTASH_REDIS_REST_TOKEN!,
+  }),
+});
+```
+
+### Existing Redis client (`@upstash/redis`, `ioredis`, or `node-redis`)
+
+```ts title="src/xenon.config.ts"
+import Redis from "ioredis";
+import { defineConfig } from "xenon-cms";
+import { redisPresence } from "xenon-cms/presence/redis";
+
+const redis = new Redis(process.env.REDIS_URL!);
+
+export default defineConfig({
+  collections: [/* ... */],
+  presence: redisPresence({ client: redis }),
+});
+```
 
 ## Next steps
 
 <Cards>
 
-  <Card href="/docs/guides/querying" title="Querying content" />
-  <Card href="/docs/guides/caching" title="Caching and revalidation" />
+  <Card href="/docs/guides/webhooks" title="Webhooks" />
+  <Card href="/docs/guides/audit-log" title="Audit log" />
 
 </Cards>

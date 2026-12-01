@@ -1,7 +1,11 @@
+import { BIND_PRESENCE_DB, type PostgresPresenceStore } from "../adapters/postgres/presence";
 import { resolveSecret } from "../auth";
 import { isXenonError, XenonError } from "../core/errors";
 import { getGlobal, GLOBALS_COLLECTION } from "../core/global";
 import type { XenonConfig } from "../core/types";
+import { evaluateAccess } from "../server/access";
+import { hasFieldAccess } from "../server/field-access";
+import { CALL_SOURCE } from "../server/events";
 import { populatesRestrictedCollection } from "../server/populate";
 import { defaultPresenceStore, verifyPresenceToken } from "../server/presence";
 import {
@@ -29,6 +33,7 @@ import {
   PRIVATE_NO_STORE,
 } from "./cache";
 import { handleCronRoute, handleEditorialRoute, isEditorialRoute, parsePermanentParam, parseTrashParam } from "./editorial";
+import { handleAuditRoutes, handleWebhookRoutes } from "./platform";
 import { parseDraft, parseQuery, parseReadQuery } from "./query";
 
 export interface CreateHandlerOptions<Cfg extends XenonConfig = XenonConfig> {
@@ -217,6 +222,7 @@ async function handlePresence(request: Request, config: XenonConfig): Promise<Re
   const tab = shortString(input.tab, 64);
   if (!tab) throw new XenonError("BAD_REQUEST", "Invalid presence payload.");
   const store = config.presence || defaultPresenceStore();
+  (store as PostgresPresenceStore)[BIND_PRESENCE_DB]?.(config.db);
   if (input.leave === true) {
     await store.leave(user.id, tab);
     return new Response(null, { status: 204, headers: PRESENCE_HEADERS });
@@ -488,10 +494,14 @@ export async function handleApiSegments(
       if (restrictedFile) {
         noStoreOnError = true;
         const user = await xenon.getUser(request.headers);
-        if (!await owner.access!.read!({ user })) {
-          throw user
-            ? new XenonError("FORBIDDEN", `You are not allowed to read "${owner.slug}".`)
-            : new XenonError("UNAUTHORIZED", "Authentication required.");
+        const rule = await evaluateAccess("collections", owner.slug, owner.access!.read, "read", { user }, false);
+        if (rule !== true) {
+          // Row-level read access: the file is readable when its document is.
+          const url = config.storage?.getUrl(key);
+          const { docs } = url
+            ? await xenon.find({ collection: owner.slug, where: { url: { equals: url } }, limit: 1, user, overrideAccess: false })
+            : { docs: [] };
+          if (!docs.length) throw new XenonError("NOT_FOUND", "File not found.");
         }
       }
       const file = await xenon.readFile(key);
@@ -528,7 +538,7 @@ export async function handleApiSegments(
       if (!isRead && user && !/^Bearer\s+.+$/i.test(request.headers.get("authorization") ?? "")) {
         requireTrustedOrigin(request, config);
       }
-      const shared = { slug: globalSlug!, user, overrideAccess: false };
+      const shared = { slug: globalSlug!, user, overrideAccess: false, [CALL_SOURCE]: "api" as const };
       const params = new URL(request.url).searchParams;
       switch (request.method) {
         case "GET":
@@ -539,6 +549,7 @@ export async function handleApiSegments(
           const isPublic =
             !read.draft &&
             !global.access?.read &&
+            !hasFieldAccess(global.fields) &&
             !populatesRestrictedCollection(global, read.populate, lookup);
           if (!isPublic) noStoreOnError = true;
           const doc = await xenon.getGlobal({ ...shared, ...read });
@@ -570,6 +581,14 @@ export async function handleApiSegments(
       noStoreOnError = true;
       return await handleCronRoute(request, segments, config, xenon, () => requireTrustedOrigin(request, config));
     }
+    if (slug === "_webhooks") {
+      noStoreOnError = true;
+      return await handleWebhookRoutes(request, segments, xenon, () => requireTrustedOrigin(request, config));
+    }
+    if (slug === "_audit") {
+      noStoreOnError = true;
+      return await handleAuditRoutes(request, segments, xenon);
+    }
     if (slug && id && isEditorialRoute(segments) && xenon.getCollection(slug)) {
       noStoreOnError = true;
       const user = await xenon.getUser(request.headers);
@@ -595,7 +614,7 @@ export async function handleApiSegments(
     if (!isRead && user && !/^Bearer\s+.+$/i.test(request.headers.get("authorization") ?? "")) {
       requireTrustedOrigin(request, config);
     }
-    const shared = { collection: slug!, user, overrideAccess: false };
+    const shared = { collection: slug!, user, overrideAccess: false, [CALL_SOURCE]: "api" as const };
     const params = new URL(request.url).searchParams;
     const maxFileSize = typeof collection.upload === "object" ? collection.upload.maxFileSize : undefined;
     switch (request.method) {
@@ -609,6 +628,7 @@ export async function handleApiSegments(
             !parsed.draft &&
             !trash &&
             !collection.access?.read &&
+            !hasFieldAccess(collection.fields) &&
             !populatesRestrictedCollection(collection, parsed.populate, lookup);
           if (!isPublic) noStoreOnError = true;
           const result = await xenon.find({ ...shared, ...parsed, ...(trash ? { trash } : {}) });
@@ -618,6 +638,7 @@ export async function handleApiSegments(
         const isPublic =
           !read.draft &&
           !collection.access?.read &&
+          !hasFieldAccess(collection.fields) &&
           !populatesRestrictedCollection(collection, read.populate, lookup);
         if (!isPublic) noStoreOnError = true;
         const doc = await xenon.findById({ ...shared, id, ...read });
