@@ -1,22 +1,46 @@
+import { astroTemplate } from "./astro";
+import { expressTemplate } from "./express";
+import { honoTemplate } from "./hono";
 import { nextjsTemplate } from "./nextjs";
+import { nuxtTemplate } from "./nuxt";
+import { sveltekitTemplate } from "./sveltekit";
+import { tanstackStartTemplate } from "./tanstack-start";
 import type { FrameworkTemplate, ProjectContext } from "./types";
 
 /**
  * Registered `xenon-cms init` framework templates.
- * Next.js App Router ships first; framework-agnostic Fetch/Hono and additional host adapters
- * (Astro, TanStack Start, React Router) register here as `xenon-cms/http` (#8) and adapters land.
+ * Ordered so Next.js remains the fallback when no host framework is detected in an empty directory.
  */
-export const TEMPLATES: readonly FrameworkTemplate[] = [nextjsTemplate];
+export const TEMPLATES: readonly FrameworkTemplate[] = [
+  nextjsTemplate,
+  astroTemplate,
+  tanstackStartTemplate,
+  sveltekitTemplate,
+  nuxtTemplate,
+  honoTemplate,
+  expressTemplate,
+];
+
+const FRAMEWORK_ALIASES: Record<string, string> = {
+  nextjs: "next",
+  "next.js": "next",
+  tanstack: "tanstack-start",
+  start: "tanstack-start",
+  "svelte-kit": "sveltekit",
+  svelte: "sveltekit",
+  nuxt3: "nuxt",
+  nuxt4: "nuxt",
+  fetch: "hono",
+  node: "express",
+};
 
 export function getTemplate(
   id: string,
   templates: readonly FrameworkTemplate[] = TEMPLATES,
 ): FrameworkTemplate | undefined {
   const normalized = id.trim().toLowerCase();
-  if (normalized === "nextjs" || normalized === "next.js") {
-    return templates.find((t) => t.id === "next");
-  }
-  return templates.find((t) => t.id === normalized);
+  const canonical = FRAMEWORK_ALIASES[normalized] ?? normalized;
+  return templates.find((t) => t.id === canonical || t.id === normalized);
 }
 
 export function detectTemplate(

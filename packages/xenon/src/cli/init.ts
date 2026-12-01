@@ -108,10 +108,10 @@ export async function runInit(options: InitOptions = {}): Promise<InitResult> {
   const interactive = !options.yes && ui.isInteractive();
   const detectedScore = detected.detect(ctx);
 
-  let template = options.framework ? getTemplate(options.framework) : undefined;
+  let template = options.framework ? getTemplate(options.framework, templates) : undefined;
   if (options.framework && !template) {
     throw new Error(
-      `Unknown framework "${options.framework}". Available frameworks: ${listTemplateIds().join(", ")}.`,
+      `Unknown framework "${options.framework}". Available frameworks: ${listTemplateIds(templates).join(", ")}.`,
     );
   }
 
@@ -119,17 +119,17 @@ export async function runInit(options: InitOptions = {}): Promise<InitResult> {
   if (interactive) log(ui.intro("init", VERSION));
 
   if (interactive && !template) {
-    if (TEMPLATES.length === 1 || detectedScore >= 90) {
+    if (templates.length === 1 || detectedScore >= 90) {
       template = detected;
       log(ui.answer("Framework", detected.label, detectedScore > 0 ? "detected" : undefined));
     } else {
       const chosenId = await ui.select({
         label: "Framework",
         message: "Which framework does this project use?",
-        choices: TEMPLATES.map((t) => ({ value: t.id, label: t.label, hint: t.description })),
+        choices: templates.map((t) => ({ value: t.id, label: t.label, hint: t.description })),
         initial: detected.id,
       });
-      template = getTemplate(chosenId) ?? detected;
+      template = getTemplate(chosenId, templates) ?? detected;
     }
   } else if (interactive && template) {
     log(ui.answer("Framework", template.label));

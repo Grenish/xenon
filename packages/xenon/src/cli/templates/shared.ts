@@ -157,11 +157,18 @@ ${extraConfig.length ? `${extraConfig.join("\n")}\n` : ""}  auth: {
 `;
 }
 
-export function renderEnvExample(db: DatabaseChoice): string {
+export function findFirstExisting(cwd: string, candidates: readonly string[]): string | null {
+  for (const name of candidates) {
+    if (existsSync(join(cwd, name))) return name;
+  }
+  return null;
+}
+
+export function renderEnvExample(db: DatabaseChoice, defaultUrl = "http://localhost:3000"): string {
   const lines = [
     "# Generate a strong random secret for production (e.g. `openssl rand -hex 32`)",
     "XENON_SECRET=",
-    "XENON_URL=http://localhost:3000",
+    `XENON_URL=${defaultUrl}`,
     "# Optional: Bearer API key for programmatic REST access",
     "# XENON_API_KEY=",
   ];
