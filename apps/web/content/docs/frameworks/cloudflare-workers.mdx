@@ -32,6 +32,9 @@ npm i xenon-cms drizzle-orm postgres
 }
 ```
 
+For `wrangler dev`, add `"localConnectionString": "postgres://user:password@127.0.0.1:5432/mydb"` to the Hyperdrive
+entry. Wrangler rejects local connection strings without a password.
+
 Leave `db` out of `xenon.config.ts`; the Worker supplies it per request. Set `auth.secret` from a Worker secret
 (`wrangler secret put XENON_SECRET`) and `auth.baseURL` to your public origin.
 
