@@ -43,6 +43,8 @@ export const nav: NavSection[] = [
       { title: "Uploads and media", slug: ["guides", "uploads"] },
       { title: "Postgres", slug: ["guides", "postgres"] },
       { title: "S3-compatible storage", slug: ["guides", "storage-s3"] },
+      { title: "Webhooks", slug: ["guides", "webhooks"] },
+      { title: "Audit log", slug: ["guides", "audit-log"] },
       { title: "Using the REST API", slug: ["guides", "rest-api"] },
       { title: "Deploying", slug: ["guides", "deploying"] },
     ],
