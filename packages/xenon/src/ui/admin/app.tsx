@@ -155,6 +155,7 @@ export function AdminApp({ initialData, apiPath, action, router: hostRouter, fal
       roles={shell.roles}
       apiKeys={shell.apiKeys}
       auth={shell.auth}
+      ai={shell.ai}
     >
       <AdminRouteView data={data} />
     </AdminRoot>

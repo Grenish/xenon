@@ -210,6 +210,7 @@ export function useServices(): AdminServices {
       getGlobal: (input) => run<AdminDoc | null>({ type: "global.get", ...input }),
       unpublishGlobal: (input) => run<AdminDoc>({ type: "global.unpublish", ...input }, { refresh: true }),
       previewUrl: (input) => run<PreviewInfo | null>({ type: "preview.url", ...input }),
+      aiGenerate: (input) => run<{ text: string }>({ type: "ai.generate", ...input }),
       async upload({ collection, id, file, data, expectedUpdatedAt, onProgress }) {
         const base = `${apiPath.replace(/\/+$/, "")}/${encodeURIComponent(collection)}`;
         const ifMatch = id && expectedUpdatedAt ? { "if-match": `"${expectedUpdatedAt}"` } : undefined;

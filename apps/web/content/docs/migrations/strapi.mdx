@@ -1,0 +1,106 @@
+---
+title: Migrating from Strapi
+description: Translate Strapi content types, components, dynamic zones, REST queries, and data exports into XenonCMS.
+---
+
+## Concept mapping
+
+XenonCMS replaces Strapi's separate CMS server and JSON schema files with a typed TypeScript config that mounts directly inside your existing app (or runs standalone on Hono/Node/Workers) with zero codegen.
+
+| Strapi v4 / v5 | XenonCMS |
+| --- | --- |
+| Collection Type (`schema.json`) | `defineCollection({ slug, fields })` |
+| Single Type | `defineGlobal({ slug, fields })` |
+| Component (single) | `group({ fields })` |
+| Component (repeatable) | `array({ fields })` |
+| Dynamic Zone | `blocks({ blocks: [defineBlock(...)] })` |
+| Media Library (`plugin::upload.file`) | Any upload collection (`defineCollection({ slug: "media", upload: true, fields })`) |
+| Users & Permissions roles | BetterAuth + `auth.roles` + collection/field `access` functions |
+| `GET /api/articles?filters[title][$eq]=Hi&populate=*` | `GET /api/xenon/articles?where[title][equals]=Hi&populate=cover,author` |
+| `strapi export` / `strapi import` | `xenon export` / `xenon import` |
+
+## Translating content types & dynamic zones
+
+```ts title="src/xenon.config.ts"
+import { array, blocks, defineBlock, defineCollection, defineGlobal, group, media, richText, text } from "xenon-cms";
+
+const calloutBlock = defineBlock({
+  slug: "callout",
+  fields: {
+    heading: text({ required: true }),
+    body: richText(),
+  },
+});
+
+export const articles = defineCollection({
+  slug: "articles",
+  slugFrom: "title",
+  fields: {
+    title: text({ required: true }),
+    seo: group({
+      fields: {
+        metaTitle: text(),
+        metaDescription: text(),
+      },
+    }),
+    tags: array({
+      fields: { label: text({ required: true }) },
+    }),
+    sections: blocks({ blocks: [calloutBlock] }),
+    cover: media({ relationTo: "media" }),
+  },
+});
+
+export const siteSettings = defineGlobal({
+  slug: "site-settings",
+  fields: {
+    siteName: text({ required: true }),
+  },
+});
+```
+
+## Translating REST queries & external clients
+
+Strapi's `filters[field][$op]` maps directly to Xenon's `where` grammar (or typed `createXenonClient<typeof config>()`):
+
+| Strapi operator | Xenon `where` operator |
+| --- | --- |
+| `$eq` / `$ne` | `equals` / `not_equals` |
+| `$in` / `$notIn` | `in` / `not_in` |
+| `$contains` / `$containsi` | `contains` (or full-text `search`) |
+| `$gt` / `$gte` / `$lt` / `$lte` | `gt` / `gte` / `lt` / `lte` |
+| `$null` | `exists` |
+| `$and` / `$or` | `and` / `or` |
+
+External frontends can switch from raw `fetch` calls against Strapi to the typed HTTP client:
+
+```ts
+import { createXenonClient } from "xenon-cms";
+import type config from "./xenon.config";
+
+const client = createXenonClient<typeof config>({
+  baseURL: "https://cms.example.com/api/xenon",
+  apiKey: process.env.XENON_API_KEY,
+});
+
+const { docs } = await client.find({
+  collection: "articles",
+  where: { title: { contains: "launch" } },
+  populate: { cover: true },
+  sort: "-createdAt",
+});
+```
+
+## Importing Strapi content
+
+1. Fetch your Strapi content via Strapi's REST API (`?pagination[pageSize]=100&publicationState=preview&populate=*`) or unpack a `strapi export` archive.
+2. Upload media files via `xenon.create({ collection: "media", file, data: { alt } })` (or copy objects to S3/R2 and keep their storage URLs).
+3. Write a seed script (`xenon.seed.ts`) or `XenonExportBundle` JSON and import with:
+
+```bash
+bunx xenon-cms seed ./scripts/import-strapi.ts
+# or
+bunx xenon-cms import strapi-bundle.json
+```
+
+See the [OpenAPI 3.1 & Typed Client](/docs/guides/openapi-client) and [Data & Migration CLI](/docs/guides/cli-migrations) guides for full details.

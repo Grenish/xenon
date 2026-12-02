@@ -35,6 +35,7 @@ import {
 import { handleCronRoute, handleEditorialRoute, isEditorialRoute, parsePermanentParam, parseTrashParam } from "./editorial";
 import { handleAuditRoutes, handleWebhookRoutes } from "./platform";
 import { parseDraft, parseQuery, parseReadQuery } from "./query";
+import { generateOpenApiSpec } from "../openapi";
 
 export interface CreateHandlerOptions<Cfg extends XenonConfig = XenonConfig> {
   /** Reuse a specific Local API instance (e.g. `getXenon(config)` in Next.js or a test instance). */
@@ -524,6 +525,19 @@ export async function handleApiSegments(
     if (slug === "_presence" && segments.length === 1) {
       if (request.method !== "POST" || config.presence === false) throw new XenonError("NOT_FOUND", "Route not found.");
       return await handlePresence(request, config);
+    }
+    if (slug === "_openapi.json" && segments.length === 1) {
+      if (config.openapi === false || (request.method !== "GET" && request.method !== "HEAD")) {
+        throw new XenonError("NOT_FOUND", "Route not found.");
+      }
+      const isPublic = typeof config.openapi === "object" && config.openapi.public === true;
+      if (!isPublic) {
+        noStoreOnError = true;
+        const user = await xenon.getUser(request.headers);
+        if (!user) throw new XenonError("UNAUTHORIZED", "Authentication required.");
+      }
+      const spec = generateOpenApiSpec(config);
+      return await jsonCachedResponse(request, spec, { isPublic, cacheControl: options?.cacheControl });
     }
     if (slug === "_preview") {
       noStoreOnError = true;

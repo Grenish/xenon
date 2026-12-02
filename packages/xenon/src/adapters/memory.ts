@@ -131,11 +131,15 @@ export function memoryAdapter(): DatabaseAdapter {
       return record?.collection === collection ? structuredClone(record) : null;
     },
     async create(input) {
+      const id = input.id?.trim() ? input.id.trim() : crypto.randomUUID();
+      if (records.has(id)) {
+        throw new Error(`[xenon] Document ID "${id}" already exists.`);
+      }
       assertUnique(input);
       const timestamp = new Date();
       const { publishAt, unpublishAt, deletedAt } = input;
       const record: DocumentRecord = {
-        id: crypto.randomUUID(),
+        id,
         collection: input.collection,
         slug: input.slug,
         status: input.status,
@@ -227,6 +231,12 @@ export function memoryAdapter(): DatabaseAdapter {
       const doomed = rows.slice(keep);
       for (const v of doomed) versions.delete(v.id);
       return doomed.length;
+    },
+    async updateVersionData(collection, id, data) {
+      const existing = versions.get(id);
+      if (!existing || existing.collection !== collection) return false;
+      existing.data = structuredClone(data);
+      return true;
     },
     async findDue({ now, limit }) {
       const at = now.getTime();

@@ -1,7 +1,15 @@
 import type { JsonSchemaType } from "@modelcontextprotocol/server";
 import type { AnyGlobal } from "../core/global";
-import type { AnyBlock, AnyCollection, Field, FieldsMap, StandardSchemaV1 } from "../core/types";
-import { selectOptionValues } from "../core/validation";
+import {
+  buildFieldsObjectSchema,
+  collectQueryableFields,
+  JSON_SCHEMA_DRAFT_2020_12,
+  type JsonSchemaObject,
+  type SchemaMode,
+  SYSTEM_JSON_SCHEMA_PROPERTIES,
+  UPLOAD_JSON_SCHEMA_PROPERTIES,
+} from "../core/json-schema";
+import { UPLOAD_KEYS, type AnyCollection, type Field } from "../core/types";
 import {
   type CollectionPermissions,
   draftsEnabledCollection,
@@ -10,12 +18,10 @@ import {
   isUploadCollection,
 } from "./access";
 
-export type SchemaMode = "read" | "create" | "update" | "draft";
+export type { BuildFieldsSchemaOptions, SchemaMode } from "../core/json-schema";
+export { buildFieldsObjectSchema } from "../core/json-schema";
 
-type SchemaObj = Record<string, unknown>;
-
-const JSON_SCHEMA_DRAFT = "https://json-schema.org/draft/2020-12/schema";
-const ROW_ID_PATTERN = "^[A-Za-z0-9_-]+$";
+type SchemaObj = JsonSchemaObject;
 
 /**
  * Normalizes a collection or global slug into an MCP tool name prefix.
@@ -25,414 +31,6 @@ const ROW_ID_PATTERN = "^[A-Za-z0-9_-]+$";
 export function toolPrefix(slug: string): string {
   return slug.replace(/-/g, "_");
 }
-
-function joinParts(parts: readonly (string | undefined | null | false)[]): string | undefined {
-  const clean = parts
-    .filter((p): p is string => typeof p === "string" && p.trim().length > 0)
-    .map((p) => p.trim());
-  return clean.length ? clean.join(" ") : undefined;
-}
-
-function fieldDescription(field: Field, mode: SchemaMode, extra?: string): string | undefined {
-  const parts: (string | undefined)[] = [];
-  if (field.label) parts.push(`${field.label}.`);
-  if (field.admin?.description) parts.push(field.admin.description);
-  if (extra) parts.push(extra);
-  if (mode === "draft" && isFieldRequired(field)) {
-    parts.push("Required before publishing.");
-  }
-  return joinParts(parts);
-}
-
-function isFieldRequired(field: Field): boolean {
-  if (field.type === "group") return hasRequiredVisibleField(field.fields);
-  return field.required === true;
-}
-
-function isRequiredOnCreate(field: Field, denied?: Set<Field>): boolean {
-  if (denied?.has(field)) return false;
-  if (field.type === "group") return hasRequiredVisibleField(field.fields, denied, true);
-  return field.required === true && (field as { defaultValue?: unknown }).defaultValue === undefined;
-}
-
-function hasRequiredVisibleField(fields: FieldsMap, denied?: Set<Field>, respectDefault = false): boolean {
-  for (const field of Object.values(fields) as Field[]) {
-    if (denied?.has(field)) continue;
-    if (field.type === "group") {
-      if (hasRequiredVisibleField(field.fields, denied, respectDefault)) return true;
-      continue;
-    }
-    if (field.required === true && (!respectDefault || (field as { defaultValue?: unknown }).defaultValue === undefined)) {
-      return true;
-    }
-  }
-  return false;
-}
-
-function makeNullable(schema: SchemaObj): SchemaObj {
-  // An unconstrained `{}` (e.g. untyped `json()`) already accepts `null`.
-  const keys = Object.keys(schema);
-  const meaningful = keys.filter((k) => k !== "description" && k !== "title" && k !== "readOnly");
-  if (meaningful.length === 0) return schema;
-
-  const { description, title, readOnly, ...rest } = schema;
-  const wrapped: SchemaObj = {
-    anyOf: [rest, { type: "null" }],
-  };
-  if (title !== undefined) wrapped.title = title;
-  if (description !== undefined) wrapped.description = description;
-  if (readOnly !== undefined) wrapped.readOnly = readOnly;
-  return wrapped;
-}
-
-function extractStandardJsonSchema(schema: StandardSchemaV1 | undefined): SchemaObj | null {
-  if (!schema) return null;
-  const standard = schema["~standard"] as StandardSchemaV1["~standard"] & {
-    jsonSchema?: {
-      input?: (options: { target: string }) => Record<string, unknown>;
-    };
-  };
-  const fn = standard?.jsonSchema?.input;
-  if (typeof fn !== "function") return null;
-  try {
-    const raw = fn({ target: "draft-2020-12" });
-    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
-    const copy = structuredClone(raw);
-    delete copy.$schema;
-    return copy;
-  } catch {
-    return null;
-  }
-}
-
-function richTextJsonSchema(): SchemaObj {
-  return {
-    type: "object",
-    properties: {
-      type: { const: "doc" },
-      content: {
-        type: "array",
-        items: {
-          type: "object",
-          properties: {
-            type: { type: "string", minLength: 1 },
-            attrs: { type: "object", additionalProperties: true },
-            content: { type: "array" },
-            marks: {
-              type: "array",
-              items: {
-                type: "object",
-                properties: {
-                  type: { type: "string", minLength: 1 },
-                  attrs: { type: "object", additionalProperties: true },
-                },
-                required: ["type"],
-                additionalProperties: true,
-              },
-            },
-            text: { type: "string" },
-          },
-          required: ["type"],
-          additionalProperties: true,
-        },
-      },
-    },
-    required: ["type"],
-    additionalProperties: true,
-  };
-}
-
-function rowIdSchema(): SchemaObj {
-  return {
-    type: "string",
-    minLength: 1,
-    maxLength: 64,
-    pattern: ROW_ID_PATTERN,
-    description: "Optional stable row ID (auto-generated when omitted).",
-  };
-}
-
-function blockItemSchema(
-  block: AnyBlock,
-  mode: SchemaMode,
-  denied?: Set<Field>,
-  readOnly?: Set<Field>,
-): SchemaObj {
-  const nested = buildFieldsObjectSchema(block.fields, { mode, denied, readOnly, includeRowId: true });
-  const properties: SchemaObj = {
-    blockType: { const: block.slug },
-    ...(nested.properties as SchemaObj),
-  };
-  const nestedRequired = Array.isArray(nested.required) ? (nested.required as string[]) : [];
-  const required = ["blockType", ...nestedRequired];
-  const out: SchemaObj = {
-    type: "object",
-    properties,
-    required,
-    additionalProperties: false,
-  };
-  if (block.labels?.singular) out.title = block.labels.singular;
-  if (block.admin?.description) out.description = block.admin.description;
-  return out;
-}
-
-function fieldValueJsonSchema(
-  field: Field,
-  mode: SchemaMode,
-  denied?: Set<Field>,
-  readOnly?: Set<Field>,
-): SchemaObj | null {
-  switch (field.type) {
-    case "text": {
-      const s: SchemaObj = { type: "string" };
-      if (field.minLength !== undefined) s.minLength = field.minLength;
-      if (field.maxLength !== undefined) s.maxLength = field.maxLength;
-      let patternHint: string | undefined;
-      if (field.pattern) {
-        // JSON Schema `pattern` does not support JS regex flags; fall back to description when flags exist.
-        if (field.pattern.flags === "") s.pattern = field.pattern.source;
-        else patternHint = `Must match /${field.pattern.source}/${field.pattern.flags}.`;
-      }
-      const desc = fieldDescription(field, mode, patternHint);
-      if (desc) s.description = desc;
-      return s;
-    }
-    case "textarea": {
-      const s: SchemaObj = { type: "string" };
-      if (field.minLength !== undefined) s.minLength = field.minLength;
-      if (field.maxLength !== undefined) s.maxLength = field.maxLength;
-      const desc = fieldDescription(field, mode);
-      if (desc) s.description = desc;
-      return s;
-    }
-    case "number": {
-      const s: SchemaObj = { type: field.integer ? "integer" : "number" };
-      if (field.min !== undefined) s.minimum = field.min;
-      if (field.max !== undefined) s.maximum = field.max;
-      const desc = fieldDescription(field, mode);
-      if (desc) s.description = desc;
-      return s;
-    }
-    case "boolean": {
-      const s: SchemaObj = { type: "boolean" };
-      const desc = fieldDescription(field, mode);
-      if (desc) s.description = desc;
-      return s;
-    }
-    case "select": {
-      const values = selectOptionValues(field.options);
-      const s: SchemaObj = field.hasMany
-        ? { type: "array", uniqueItems: true, items: { type: "string", enum: values } }
-        : { type: "string", enum: values };
-      const desc = fieldDescription(field, mode);
-      if (desc) s.description = desc;
-      return s;
-    }
-    case "richText": {
-      const s = richTextJsonSchema();
-      const notes = [
-        'ProseMirror/Tiptap JSON document ({ type: "doc", content: [...] }).',
-        'Tables: table > tableRow > tableHeader|tableCell (attrs colspan, rowspan), cells contain paragraphs.',
-        'Link to a document with a link mark { type: "link", attrs: { href, docId, docCollection } }; href is refreshed from the target on read.',
-      ];
-      if (field.blocks?.length) {
-        notes.push(
-          'Embedded blocks: { type: "xenonBlock", attrs: { id, blockType, data } }. ' +
-            field.blocks
-              .map((b) => `Block "${b.slug}" data: ${JSON.stringify(buildFieldsObjectSchema(b.fields, { mode: mode === "update" ? "create" : mode }))}`)
-              .join(" "),
-        );
-      }
-      const desc = fieldDescription(field, mode, notes.join(" "));
-      if (desc) s.description = desc;
-      return s;
-    }
-    case "media":
-    case "relation": {
-      const item: SchemaObj = { type: "string", minLength: 1 };
-      const s: SchemaObj = field.hasMany ? { type: "array", items: item } : item;
-      const hint = field.hasMany
-        ? `Array of document IDs in "${field.relationTo}".`
-        : `Document ID in "${field.relationTo}".`;
-      const desc = fieldDescription(field, mode, hint);
-      if (desc) s.description = desc;
-      return s;
-    }
-    case "date": {
-      const time = field.time === true;
-      const s: SchemaObj = { type: "string", format: time ? "date-time" : "date" };
-      const range = joinParts([
-        time ? "ISO-8601 date and time (UTC)." : "Calendar date (YYYY-MM-DD).",
-        field.min !== undefined ? `On or after ${field.min}.` : undefined,
-        field.max !== undefined ? `On or before ${field.max}.` : undefined,
-      ]);
-      const desc = fieldDescription(field, mode, range);
-      if (desc) s.description = desc;
-      return s;
-    }
-    case "email": {
-      const s: SchemaObj = { type: "string", format: "email" };
-      const desc = fieldDescription(field, mode);
-      if (desc) s.description = desc;
-      return s;
-    }
-    case "url": {
-      const s: SchemaObj = { type: "string", format: "uri" };
-      const protocols = field.protocols?.length ? `Allowed schemes: ${field.protocols.join(", ")}.` : undefined;
-      const desc = fieldDescription(field, mode, protocols);
-      if (desc) s.description = desc;
-      return s;
-    }
-    case "json": {
-      const extracted = extractStandardJsonSchema(field.schema);
-      const s: SchemaObj = extracted ? { ...extracted } : {};
-      const desc = fieldDescription(field, mode, extracted ? undefined : "Any valid JSON value.");
-      if (desc && !s.description) s.description = desc;
-      return s;
-    }
-    case "group": {
-      const nested = buildFieldsObjectSchema(field.fields, { mode, denied, readOnly });
-      const nestedProps = nested.properties as SchemaObj;
-      if (Object.keys(field.fields).length > 0 && Object.keys(nestedProps).length === 0) {
-        // Every child field was denied — omit the empty container from the schema.
-        return null;
-      }
-      const desc = fieldDescription(field, mode);
-      if (desc) nested.description = desc;
-      return nested;
-    }
-    case "array": {
-      // Array values replace wholesale on update, so rows use create-mode rules on update.
-      const rowMode: SchemaMode = mode === "update" ? "create" : mode;
-      const rowSchema = buildFieldsObjectSchema(field.fields, {
-        mode: rowMode,
-        denied,
-        readOnly,
-        includeRowId: true,
-      });
-      const s: SchemaObj = { type: "array", items: rowSchema };
-      if (mode === "create" || mode === "read") {
-        const min = Math.max(field.minRows ?? 0, field.required ? 1 : 0);
-        if (min > 0) s.minItems = min;
-      }
-      if (field.maxRows !== undefined) s.maxItems = field.maxRows;
-      const desc = fieldDescription(field, mode);
-      if (desc) s.description = desc;
-      return s;
-    }
-    case "blocks": {
-      const itemMode: SchemaMode = mode === "update" ? "create" : mode;
-      const variants = field.blocks.map((b) => blockItemSchema(b, itemMode, denied, readOnly));
-      const s: SchemaObj = {
-        type: "array",
-        items: variants.length === 1 ? variants[0]! : { oneOf: variants },
-      };
-      if (mode === "create" || mode === "read") {
-        const min = Math.max(field.minRows ?? 0, field.required ? 1 : 0);
-        if (min > 0) s.minItems = min;
-      }
-      if (field.maxRows !== undefined) s.maxItems = field.maxRows;
-      const desc = fieldDescription(field, mode);
-      if (desc) s.description = desc;
-      return s;
-    }
-    default: {
-      const unknownField: never = field;
-      throw new Error(`[xenon/mcp] Unknown field type: ${JSON.stringify(unknownField)}`);
-    }
-  }
-}
-
-export interface BuildFieldsSchemaOptions {
-  mode: SchemaMode;
-  denied?: Set<Field>;
-  readOnly?: Set<Field>;
-  includeRowId?: boolean;
-}
-
-/** Converts a Xenon `FieldsMap` to a JSON Schema `object` definition, omitting denied fields. */
-export function buildFieldsObjectSchema(fields: FieldsMap, options: BuildFieldsSchemaOptions): SchemaObj {
-  const { mode, denied, readOnly, includeRowId } = options;
-  const properties: SchemaObj = {};
-  const required: string[] = [];
-
-  if (includeRowId) {
-    properties.id = rowIdSchema();
-  }
-
-  for (const [key, field] of Object.entries(fields) as [string, Field][]) {
-    if (denied?.has(field)) continue;
-    const raw = fieldValueJsonSchema(field, mode, denied, readOnly);
-    if (!raw) continue;
-
-    let prop = raw;
-    if (mode === "read" && readOnly?.has(field)) {
-      prop = { ...prop, readOnly: true };
-    }
-
-    if (mode === "draft") {
-      // Draft mode allows omitting any field or passing null to clear it.
-      prop = makeNullable(prop);
-    } else if (mode === "create") {
-      if (isRequiredOnCreate(field, denied)) {
-        required.push(key);
-      } else if (!isFieldRequired(field)) {
-        prop = makeNullable(prop);
-      }
-    } else if (mode === "update") {
-      if (!isFieldRequired(field)) {
-        prop = makeNullable(prop);
-      }
-    } else if (mode === "read") {
-      if (isFieldRequired(field)) {
-        required.push(key);
-      } else {
-        prop = makeNullable(prop);
-      }
-    }
-
-    properties[key] = prop;
-  }
-
-  const out: SchemaObj = {
-    type: "object",
-    properties,
-    additionalProperties: false,
-  };
-  if (required.length) out.required = required;
-  return out;
-}
-
-function collectQueryableFields(fields: FieldsMap, denied: Set<Field>, prefix = ""): string[] {
-  const out: string[] = [];
-  for (const [key, field] of Object.entries(fields) as [string, Field][]) {
-    if (denied.has(field)) continue;
-    const path = prefix ? `${prefix}.${key}` : key;
-    if (field.type === "group") {
-      out.push(...collectQueryableFields(field.fields, denied, path));
-    } else {
-      out.push(path);
-    }
-  }
-  return out;
-}
-
-const SYSTEM_PROPERTIES: SchemaObj = {
-  id: { type: "string", readOnly: true, description: "Unique document ID." },
-  slug: { anyOf: [{ type: "string" }, { type: "null" }], description: "URL-friendly document slug." },
-  status: { type: "string", enum: ["draft", "published"], readOnly: true, description: "Publication status." },
-  createdAt: { type: "string", format: "date-time", readOnly: true },
-  updatedAt: { type: "string", format: "date-time", readOnly: true },
-};
-
-const UPLOAD_PROPERTIES: SchemaObj = {
-  filename: { type: "string", readOnly: true },
-  mimeType: { type: "string", readOnly: true },
-  filesize: { type: "integer", readOnly: true },
-  url: { type: "string", readOnly: true },
-  width: { anyOf: [{ type: "integer" }, { type: "null" }], readOnly: true },
-  height: { anyOf: [{ type: "integer" }, { type: "null" }], readOnly: true },
-};
 
 /** Full JSON Schema 2020-12 resource document for `xenon://schema/<collection>`. */
 export function buildCollectionResourceSchema(
@@ -453,8 +51,8 @@ export function buildCollectionResourceSchema(
   if (perms.canDelete) allowedOperations.push("delete");
 
   const properties: SchemaObj = {
-    ...SYSTEM_PROPERTIES,
-    ...(upload ? UPLOAD_PROPERTIES : {}),
+    ...SYSTEM_JSON_SCHEMA_PROPERTIES,
+    ...(upload ? UPLOAD_JSON_SCHEMA_PROPERTIES : {}),
     ...(content.properties as SchemaObj),
   };
   const required = [
@@ -466,7 +64,7 @@ export function buildCollectionResourceSchema(
   ];
 
   return {
-    $schema: JSON_SCHEMA_DRAFT,
+    $schema: JSON_SCHEMA_DRAFT_2020_12,
     $id: `xenon://schema/${collection.slug}`,
     title: collection.labels?.singular ?? collection.slug,
     ...(collection.admin?.description ? { description: collection.admin.description } : {}),
@@ -518,7 +116,7 @@ export function buildGlobalResourceSchema(
   ];
 
   return {
-    $schema: JSON_SCHEMA_DRAFT,
+    $schema: JSON_SCHEMA_DRAFT_2020_12,
     $id: `xenon://schema/globals/${global.slug}`,
     title: global.label ?? global.slug,
     ...(global.admin?.description ? { description: global.admin.description } : {}),
@@ -540,7 +138,7 @@ export function buildGlobalResourceSchema(
 
 export function buildFindInputSchema(collection: AnyCollection, deniedRead: Set<Field>): JsonSchemaType {
   const systemKeys = ["id", "slug", "status", "createdAt", "updatedAt"];
-  const uploadKeys = isUploadCollection(collection) ? ["filename", "mimeType", "filesize", "url", "width", "height"] : [];
+  const uploadKeys = isUploadCollection(collection) ? [...UPLOAD_KEYS] : [];
   const queryable = [...systemKeys, ...uploadKeys, ...collectQueryableFields(collection.fields, deniedRead)];
   const fieldHint = `Queryable fields: ${queryable.join(", ")}.`;
 

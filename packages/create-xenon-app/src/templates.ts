@@ -1,4 +1,5 @@
 import pkg from "../package.json" with { type: "json" };
+import { createFrameworkStarters } from "./framework-templates";
 import { DOCS_URL, contentTs, globalsCss, layoutTsx, pageTsx, postPageTsx, siteTsx } from "./next-starter-files";
 
 export type DatabaseChoice = "pglite" | "postgres";
@@ -269,20 +270,33 @@ Documentation: <${DOCS_URL}>
 };
 
 /**
- * Pluggable starter registry. Non-Next starters (Web Fetch / Hono, Astro, TanStack Start) register
- * here once `xenon-cms/http` (#8) lands so generated apps never import `next/*` unnecessarily.
+ * Registered starter templates across Next.js, Astro, TanStack Start, React Router v7, SvelteKit, and Hono (#28).
  */
-export const STARTER_TEMPLATES: readonly StarterTemplate[] = [nextStarter];
+export const STARTER_TEMPLATES: readonly StarterTemplate[] = [
+  nextStarter,
+  ...createFrameworkStarters(XENON_VERSION_RANGE),
+];
+
+const TEMPLATE_ALIASES: Record<string, string> = {
+  nextjs: "next",
+  "next.js": "next",
+  tanstack: "tanstack-start",
+  start: "tanstack-start",
+  reactrouter: "react-router",
+  remix: "react-router",
+  rr: "react-router",
+  "svelte-kit": "sveltekit",
+  svelte: "sveltekit",
+  node: "hono",
+};
 
 export function getStarterTemplate(
   id: string,
   templates: readonly StarterTemplate[] = STARTER_TEMPLATES,
 ): StarterTemplate | undefined {
   const normalized = id.trim().toLowerCase();
-  if (normalized === "nextjs" || normalized === "next.js") {
-    return templates.find((t) => t.id === "next");
-  }
-  return templates.find((t) => t.id === normalized);
+  const canonical = TEMPLATE_ALIASES[normalized] ?? normalized;
+  return templates.find((t) => t.id === canonical || t.id === normalized);
 }
 
 export function listStarterTemplateIds(templates: readonly StarterTemplate[] = STARTER_TEMPLATES): string[] {

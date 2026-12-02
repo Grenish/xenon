@@ -135,6 +135,18 @@ export type FieldCondition = {
   or?: FieldCondition[];
 } & { [field: string]: WhereOperators | FieldCondition[] | undefined };
 
+export type AiTask = "summarize" | "translate" | "alt-text";
+
+export interface FieldAiOptions {
+  /** Which AI tasks are enabled on this field. Defaults to `["summarize", "translate"]` (plus `"alt-text"` on upload image text/textarea fields). */
+  tasks?: readonly AiTask[];
+  /**
+   * Optional sibling field name (or dotted top-level path) to read source text from when invoking AI actions
+   * (e.g. `summarize` on an `excerpt` field reading from `body`). Defaults to the field's own current value.
+   */
+  sourceField?: string;
+}
+
 export interface FieldAdminOptions {
   description?: string;
   hidden?: boolean;
@@ -143,6 +155,8 @@ export interface FieldAdminOptions {
   placeholder?: string;
   /** Show this field only when sibling data matches. See `FieldCondition`. */
   condition?: FieldCondition;
+  /** Opt-in in-editor AI field actions (#28). Requires `config.ai` to be configured. */
+  ai?: boolean | readonly AiTask[] | FieldAiOptions;
 }
 
 export interface FieldValidateContext {
@@ -661,6 +675,88 @@ export interface XenonRoleOptions {
   description?: string;
 }
 
+export interface OpenApiServer {
+  url: string;
+  description?: string;
+}
+
+export interface XenonOpenApiConfig {
+  /**
+   * Expose `{api}/_openapi.json` without authentication.
+   * Defaults to `false` (requires an authenticated user or API key) because the spec lists every collection and field.
+   */
+  public?: boolean;
+  /** OpenAPI `info.title`. Defaults to `"XenonCMS API"`. */
+  title?: string;
+  /** OpenAPI `info.version`. Defaults to the installed `xenon-cms` version. */
+  version?: string;
+  /** Optional OpenAPI `info.description`. */
+  description?: string;
+  /** Optional OpenAPI `servers` list. Defaults to `[{ url: config.api.path }]`. */
+  servers?: readonly OpenApiServer[];
+}
+
+export interface AiFieldInfo {
+  /** Field name (last segment of `path`, e.g. `"summary"`, `"alt"`). */
+  name: string;
+  /** Dotted schema path (e.g. `"seo.description"`, `"alt"`). */
+  path: string;
+  /** Xenon field type (e.g. `"text"`, `"textarea"`, `"richText"`). */
+  type: FieldType;
+  /** Human-readable label of the field. */
+  label: string;
+  description?: string;
+  maxLength?: number;
+}
+
+export interface AiImageContext {
+  /** Storage URL of the upload asset. */
+  url: string;
+  mimeType: string;
+  filename: string;
+  width?: number | null;
+  height?: number | null;
+}
+
+export interface AiGenerateContext {
+  /** Requested AI action task. */
+  task: AiTask;
+  /** Plain-text input (current field value, or `sourceField` value when configured). */
+  input: string;
+  /** Metadata about the target field being filled. */
+  field: AiFieldInfo;
+  /** Collection or global slug. */
+  collection: string;
+  kind: "collection" | "global";
+  /** Document ID when editing an existing document (`undefined` on unsaved new documents). */
+  documentId?: string;
+  /** Working document data (unreadable fields stripped for the calling user). */
+  document: Record<string, unknown>;
+  /** Target language or locale (for `"translate"`, ready for #26 configured locales). */
+  locale?: string;
+  /** Upload image metadata when `task === "alt-text"` on an upload image document. */
+  image?: AiImageContext;
+  /** Authenticated admin user who triggered the action. */
+  user: XenonUser;
+}
+
+export interface AiAccessContext {
+  user: XenonUser;
+  collection: string;
+  kind: "collection" | "global";
+  task: AiTask;
+  field: string;
+}
+
+export interface XenonAiConfig {
+  /** Bring-your-own text generation function (OpenAI, Anthropic, Gemini, Ollama, etc.). Zero AI SDK dependency in Xenon. */
+  generate: (ctx: AiGenerateContext) => Promise<string> | string;
+  /** Globally permitted AI tasks. Defaults to `["summarize", "translate", "alt-text"]`. */
+  tasks?: readonly AiTask[];
+  /** Optional access check controlling who may invoke AI field actions (runs after document & field write access checks). */
+  access?: (ctx: AiAccessContext) => boolean | Promise<boolean>;
+}
+
 export interface XenonConfigInput<
   Cs extends readonly AnyCollection[] = readonly AnyCollection[],
   Gs extends readonly AnyGlobal[] = readonly AnyGlobal[],
@@ -690,6 +786,10 @@ export interface XenonConfigInput<
   auditLog?: boolean | XenonAuditLogConfig;
   /** Optional Streamable HTTP MCP server mounted at `{api}/{mcp.path}` (via `mcpServer()` from `xenon-cms/mcp`). */
   mcp?: McpPlugin;
+  /** OpenAPI 3.1 spec mounted at `GET {api}/_openapi.json` (#28). Authenticated by default; pass `{ public: true }` to expose publicly or `false` to disable. */
+  openapi?: false | XenonOpenApiConfig;
+  /** Optional bring-your-own AI field action provider (#28). Nothing runs in the admin without this. */
+  ai?: XenonAiConfig;
 }
 
 export interface XenonConfig<

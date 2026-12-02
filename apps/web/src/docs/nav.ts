@@ -14,6 +14,7 @@ export const nav: NavSection[] = [
       { title: "Existing project", slug: ["start", "existing-project"] },
       { title: "Installation", slug: ["start", "installation"] },
       { title: "Quickstart", slug: ["start", "quickstart"] },
+      { title: "Starter templates & deploy", slug: ["start", "templates"] },
       { title: "Project structure", slug: ["start", "project-structure"] },
     ],
   },
@@ -50,6 +51,9 @@ export const nav: NavSection[] = [
       { title: "Audit log", slug: ["guides", "audit-log"] },
       { title: "MCP server", slug: ["guides", "mcp"] },
       { title: "Using the REST API", slug: ["guides", "rest-api"] },
+      { title: "OpenAPI 3.1 & Typed Client", slug: ["guides", "openapi-client"] },
+      { title: "Data & Migration CLI", slug: ["guides", "cli-migrations"] },
+      { title: "AI field actions", slug: ["guides", "ai-actions"] },
       { title: "Deploying", slug: ["guides", "deploying"] },
     ],
   },
@@ -58,11 +62,20 @@ export const nav: NavSection[] = [
     pages: [
       { title: "Astro", slug: ["frameworks", "astro"] },
       { title: "TanStack Start", slug: ["frameworks", "tanstack-start"] },
+      { title: "React Router v7", slug: ["frameworks", "react-router"] },
       { title: "SvelteKit", slug: ["frameworks", "sveltekit"] },
       { title: "Nuxt", slug: ["frameworks", "nuxt"] },
       { title: "Hono", slug: ["frameworks", "hono"] },
       { title: "Express", slug: ["frameworks", "express"] },
       { title: "Cloudflare Workers", slug: ["frameworks", "cloudflare-workers"] },
+    ],
+  },
+  {
+    title: "Migrations",
+    pages: [
+      { title: "From Payload CMS", slug: ["migrations", "payload"] },
+      { title: "From Strapi", slug: ["migrations", "strapi"] },
+      { title: "From Contentful", slug: ["migrations", "contentful"] },
     ],
   },
   {

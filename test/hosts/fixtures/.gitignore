@@ -2,6 +2,7 @@
 .next/
 .nuxt/
 .output/
+.react-router/
 .svelte-kit/
 .tanstack/
 .vite/

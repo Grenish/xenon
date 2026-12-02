@@ -1,0 +1,113 @@
+---
+title: React Router v7
+description: Mount Xenon's REST API and Admin SPA in React Router v7 framework mode using xenon-cms/react-router.
+---
+
+## Overview
+
+The `xenon-cms/react-router` adapter exposes React Router v7 framework-mode resource route handlers (`loader` and `action`) for Xenon's REST/Auth API and mounted Admin SPA alongside a shared typed Local API instance.
+
+You can scaffold these files in an existing React Router v7 project with the CLI:
+
+```bash
+npx xenon-cms init --framework react-router
+```
+
+Or create a new React Router v7 + Xenon app from scratch:
+
+```bash
+npm create xenon-app@latest my-site -- --template react-router
+```
+
+## Install dependencies
+
+```bash
+npm install xenon-cms @electric-sql/pglite
+```
+
+Use `postgres` instead of `@electric-sql/pglite` when connecting to PostgreSQL in production.
+
+## Wire the adapter
+
+Create a shared Xenon module exporting `createXenonReactRouter(config)`:
+
+```ts title="app/lib/xenon.ts"
+import config from "../xenon.config";
+import { createXenonReactRouter } from "xenon-cms/react-router";
+
+export const xenon = createXenonReactRouter(config);
+```
+
+Create two resource route files (without default component exports) for the API and Admin SPA:
+
+```ts title="app/routes/api.xenon.ts"
+import { xenon } from "../lib/xenon";
+
+export const loader = xenon.api.loader;
+export const action = xenon.api.action;
+```
+
+```ts title="app/routes/admin.ts"
+import { xenon } from "../lib/xenon";
+
+export const loader = xenon.admin.loader;
+export const action = xenon.admin.action;
+```
+
+Register both routes in `app/routes.ts` (including both `admin` and `admin/*` so `/admin` and nested admin routes resolve cleanly):
+
+```ts title="app/routes.ts"
+import { type RouteConfig, index, route } from "@react-router/dev/routes";
+
+export default [
+  index("routes/home.tsx"),
+  route("posts/:slug", "routes/post.tsx"),
+  route("api/xenon/*", "routes/api.xenon.ts"),
+  route("admin", "routes/admin.ts", { id: "xenon-admin-root" }),
+  route("admin/*", "routes/admin.ts", { id: "xenon-admin-splat" }),
+] satisfies RouteConfig;
+```
+
+## Query content in route loaders
+
+Use `xenon.xenon` directly inside server `loader` functions and render rich text with `xenon-cms/react` or `xenon-cms/html`:
+
+```tsx title="app/routes/post.tsx"
+import type { LoaderFunctionArgs } from "react-router";
+import { useLoaderData } from "react-router";
+import { renderRichTextToHtml } from "xenon-cms/html";
+import { xenon } from "../lib/xenon";
+
+export async function loader({ params }: LoaderFunctionArgs) {
+  const post = await xenon.xenon.findBySlug({
+    collection: "posts",
+    slug: params.slug ?? "",
+  });
+  if (!post) throw new Response("Not found", { status: 404 });
+  return { title: post.title, bodyHtml: renderRichTextToHtml(post.body) };
+}
+
+export default function PostPage() {
+  const { title, bodyHtml } = useLoaderData<typeof loader>();
+  return (
+    <article>
+      <h1>{title}</h1>
+      <div dangerouslySetInnerHTML={{ __html: bodyHtml }} />
+    </article>
+  );
+}
+```
+
+## Vite configuration for PGlite
+
+When using embedded PGlite during local development or Node builds, keep `@electric-sql/pglite` external in `vite.config.ts`:
+
+```ts title="vite.config.ts"
+import { reactRouter } from "@react-router/dev/vite";
+import { defineConfig } from "vite";
+
+export default defineConfig({
+  plugins: [reactRouter()],
+  ssr: { external: ["@electric-sql/pglite"] },
+});
+```

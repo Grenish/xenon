@@ -1,9 +1,11 @@
 import type { Where } from "../adapters/types";
 import { resolveSecret } from "../auth";
+import { AI_TASKS } from "../core/ai";
 import { isXenonError } from "../core/errors";
 import { type AnyGlobal, getGlobal } from "../core/global";
 import {
   type AccessFn,
+  type AiTask,
   type AnyCollection,
   type FieldsMap,
   SYSTEM_KEYS,
@@ -78,6 +80,8 @@ export interface AdminShellPayload {
   apiKeys?: boolean;
   /** Auth features (#22): email (invites), two-factor and its reminder cadence. */
   auth?: { email: boolean; twoFactor: boolean; remindEveryDays: number | false };
+  /** Enabled AI field action tasks (#28) when `config.ai` is configured; omitted otherwise. */
+  ai?: { tasks: AiTask[] } | null;
 }
 
 /** Field-level access for the current user on one document, as schema paths (`seo.title`, `items.caption`). */
@@ -389,6 +393,7 @@ export async function loadAdminData(options: LoadAdminDataOptions): Promise<Admi
     roles: roleOptions(config),
     apiKeys: xenon.supportsApiKeys,
     auth: { email: adminAuthOptions(config).passwordReset, twoFactor: twoFactorSettings(config).enabled, remindEveryDays: twoFactorSettings(config).remindEveryDays },
+    ...(config.ai?.generate ? { ai: { tasks: [...(config.ai.tasks ?? AI_TASKS)] } } : {}),
   };
 
   // ------------------------------------------------------------------ dashboard

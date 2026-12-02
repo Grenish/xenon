@@ -2,6 +2,7 @@ import type { AnyGlobal } from "./global";
 import { validateGlobalsConfig } from "./global";
 import type { AnyBlock, AnyCollection, Field, XenonAuthConfig, XenonConfig, XenonConfigInput } from "./types";
 import { SYSTEM_KEYS, UPLOAD_KEYS } from "./types";
+import { AI_TASKS, AI_TEXT_FIELD_TYPES, isAiTask } from "./ai";
 import { MIN_AUTOSAVE_INTERVAL } from "./collection";
 import { CONDITION_OPERATORS } from "./condition";
 import { COLLECTION_HOOK_NAMES, FIELD_HOOK_NAMES } from "./hooks";
@@ -139,6 +140,7 @@ function validateFields(
     }
 
     if (field.admin?.condition !== undefined) validateCondition(slug, at, key, field.admin.condition, fields);
+    if (field.admin?.ai !== undefined) validateFieldAi(slug, at, field);
     validateHooks(slug, at, (field as { hooks?: unknown }).hooks, FIELD_HOOK_NAMES);
 
     switch (field.type) {
@@ -328,6 +330,8 @@ export function defineConfig<
   for (const c of config.collections) validateCollection(c, bySlug);
   validateGlobalsConfig(config.globals, bySlug, validateFields, (msg) => new XenonConfigError(msg));
   validateRoles(config.auth?.roles);
+  validateAiConfig(config.ai);
+  validateOpenApiConfig(config.openapi);
   const mcpPath = config.mcp?.path;
   if (mcpPath && bySlug.has(mcpPath)) {
     throw new XenonConfigError(
@@ -341,6 +345,78 @@ export function defineConfig<
     admin: { path: normalizePath(config.admin?.path ?? "/admin") },
     api: { path: normalizePath(config.api?.path ?? "/api/xenon") },
   };
+}
+
+function validateFieldAi(slug: string, at: string, field: Field): void {
+  const ai = field.admin?.ai;
+  if (ai === undefined || ai === false) return;
+  if (!AI_TEXT_FIELD_TYPES.has(field.type)) {
+    fail(slug, at, `admin.ai is only supported on text, textarea, and richText fields.`);
+  }
+  if (ai === true) return;
+  if (Array.isArray(ai)) {
+    if (ai.length === 0) fail(slug, at, `admin.ai task list cannot be empty.`);
+    for (const task of ai) {
+      if (!isAiTask(task)) fail(slug, at, `unknown AI task "${String(task)}" (use ${AI_TASKS.join(", ")}).`);
+    }
+    return;
+  }
+  if (typeof ai !== "object" || ai === null) {
+    fail(slug, at, `admin.ai must be a boolean, task array, or { tasks?, sourceField? }.`);
+  }
+  const obj = ai as Record<string, unknown>;
+  for (const k of Object.keys(obj)) {
+    if (k !== "tasks" && k !== "sourceField") fail(slug, at, `unknown admin.ai option "${k}".`);
+  }
+  if (obj.tasks !== undefined) {
+    if (!Array.isArray(obj.tasks) || obj.tasks.length === 0) {
+      fail(slug, at, `admin.ai.tasks must be a non-empty array of AI tasks.`);
+    }
+    for (const task of obj.tasks) {
+      if (!isAiTask(task)) fail(slug, at, `unknown AI task "${String(task)}" (use ${AI_TASKS.join(", ")}).`);
+    }
+  }
+  if (obj.sourceField !== undefined && (typeof obj.sourceField !== "string" || !obj.sourceField.trim())) {
+    fail(slug, at, `admin.ai.sourceField must be a non-empty string.`);
+  }
+}
+
+function validateAiConfig(ai: unknown): void {
+  if (ai === undefined) return;
+  if (typeof ai !== "object" || ai === null || Array.isArray(ai)) {
+    throw new XenonConfigError("[xenon] `ai` must be an object with a `generate` function.");
+  }
+  const obj = ai as Record<string, unknown>;
+  if (typeof obj.generate !== "function") {
+    throw new XenonConfigError("[xenon] `ai.generate` must be a function.");
+  }
+  if (obj.tasks !== undefined) {
+    if (!Array.isArray(obj.tasks) || obj.tasks.length === 0) {
+      throw new XenonConfigError("[xenon] `ai.tasks` must be a non-empty array of AI tasks.");
+    }
+    for (const task of obj.tasks) {
+      if (!isAiTask(task)) {
+        throw new XenonConfigError(`[xenon] Unknown AI task "${String(task)}" in \`ai.tasks\` (use ${AI_TASKS.join(", ")}).`);
+      }
+    }
+  }
+  if (obj.access !== undefined && typeof obj.access !== "function") {
+    throw new XenonConfigError("[xenon] `ai.access` must be a function.");
+  }
+}
+
+function validateOpenApiConfig(openapi: unknown): void {
+  if (openapi === undefined || openapi === false) return;
+  if (typeof openapi !== "object" || openapi === null || Array.isArray(openapi)) {
+    throw new XenonConfigError("[xenon] `openapi` must be `false` or an options object.");
+  }
+  const obj = openapi as Record<string, unknown>;
+  if (obj.public !== undefined && typeof obj.public !== "boolean") {
+    throw new XenonConfigError("[xenon] `openapi.public` must be a boolean.");
+  }
+  if (obj.servers !== undefined && !Array.isArray(obj.servers)) {
+    throw new XenonConfigError("[xenon] `openapi.servers` must be an array of { url, description? } objects.");
+  }
 }
 
 const ROLE_RE = /^[a-z][a-z0-9_-]{0,63}$/;

@@ -3,6 +3,7 @@ import { expressTemplate } from "./express";
 import { honoTemplate } from "./hono";
 import { nextjsTemplate } from "./nextjs";
 import { nuxtTemplate } from "./nuxt";
+import { reactRouterTemplate } from "./react-router";
 import { sveltekitTemplate } from "./sveltekit";
 import { tanstackStartTemplate } from "./tanstack-start";
 import type { FrameworkTemplate, ProjectContext } from "./types";
@@ -15,6 +16,7 @@ export const TEMPLATES: readonly FrameworkTemplate[] = [
   nextjsTemplate,
   astroTemplate,
   tanstackStartTemplate,
+  reactRouterTemplate,
   sveltekitTemplate,
   nuxtTemplate,
   honoTemplate,
@@ -26,6 +28,9 @@ const FRAMEWORK_ALIASES: Record<string, string> = {
   "next.js": "next",
   tanstack: "tanstack-start",
   start: "tanstack-start",
+  reactrouter: "react-router",
+  remix: "react-router",
+  rr: "react-router",
   "svelte-kit": "sveltekit",
   svelte: "sveltekit",
   nuxt3: "nuxt",

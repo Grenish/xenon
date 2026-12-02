@@ -76,6 +76,16 @@ export {
   WEBHOOK_SIGNATURE_HEADER,
 } from "../core/webhook-signature";
 export type { SignedWebhookPayload, VerifyWebhookSignatureOptions } from "../core/webhook-signature";
+export { buildListQueryParams, buildReadQueryParams, generateOpenApiSpec } from "../openapi";
+export type {
+  GenerateOpenApiOptions,
+  OpenApiDocument,
+  OpenApiOperation,
+  OpenApiParameter,
+  OpenApiPathItem,
+  OpenApiRequestBody,
+  OpenApiResponse,
+} from "../openapi";
 export type { ClientCollection, ClientField, ClientGlobal } from "../ui/shared/client-config";
 export type {
   AccountSession,

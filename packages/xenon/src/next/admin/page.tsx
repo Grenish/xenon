@@ -75,6 +75,7 @@ async function AdminPageContent({ config, action, params, searchParams }: AdminP
         roles={payload.shell.roles}
         apiKeys={payload.shell.apiKeys}
         auth={payload.shell.auth}
+        ai={payload.shell.ai}
       >
         {children}
       </AdminRoot>

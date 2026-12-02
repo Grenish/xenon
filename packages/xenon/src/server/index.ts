@@ -41,4 +41,27 @@ export type { PresenceStore, PresenceBeat, PresencePeer, PresenceSnapshot, Prese
 export { MAX_BLUR_DATA_URL_LENGTH, validateBlurDataURL, validateFocalCoord } from "./uploads";
 export { findMediaReferences } from "./media-refs";
 export type { MediaReference, MediaReferencesOptions, MediaReferencesResult } from "./media-refs";
+export {
+  exportXenonData,
+  importXenonData,
+  migrateFieldPath,
+  parseFieldPath,
+  seedXenonFixture,
+  transformJsonbPath,
+} from "./data-ops";
+export type {
+  ExportDataOptions,
+  ImportCollectionStats,
+  ImportDataOptions,
+  ImportDataResult,
+  ImportMode,
+  MigrateFieldOptions,
+  MigrateFieldResult,
+  PathSegment,
+  SeedFixtureDocument,
+  SeedResult,
+  XenonExportBundle,
+  XenonExportDocument,
+  XenonSeedFixture,
+} from "./data-ops";
 export { XenonError, isXenonError } from "../core/errors";
