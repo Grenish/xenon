@@ -2,6 +2,7 @@
 
 import { useRef, useState } from "react";
 import { RiArrowDownLine, RiArrowUpLine, RiCloseLine, RiFileLine, RiImageAddLine } from "@remixicon/react";
+import { formatObjectPosition } from "../../core/image";
 import { Button } from "../components/button";
 import { useDocumentSearch } from "./use-document-search";
 import { MediaPicker } from "./media-picker";
@@ -39,7 +40,7 @@ export function MediaField(props: FieldInputProps) {
     {ids.length ? <div className="xe:flex xe:flex-col xe:gap-2">{ids.map((id, index) => {
       const doc = selected.result.docs.find((item) => item.id === id);
       return <div key={id} className="xe:flex xe:items-center xe:gap-3 xe:rounded-lg xe:border xe:border-border xe:bg-card xe:p-2">
-        <div className="xe:flex xe:size-14 xe:shrink-0 xe:items-center xe:justify-center xe:overflow-hidden xe:rounded-md xe:bg-muted">{doc?.url && doc.mimeType?.startsWith("image/") ? <img src={doc.url} alt={doc.title} className="xe:size-full xe:object-cover" /> : <RiFileLine className="xe:size-5 xe:text-muted-foreground" />}</div>
+        <div className="xe:flex xe:size-14 xe:shrink-0 xe:items-center xe:justify-center xe:overflow-hidden xe:rounded-md xe:bg-muted">{doc?.url && doc.mimeType?.startsWith("image/") ? <img src={doc.url} alt={doc.alt ?? doc.title} className="xe:size-full xe:object-cover" style={{ objectPosition: formatObjectPosition(doc.focalX, doc.focalY) }} /> : <RiFileLine className="xe:size-5 xe:text-muted-foreground" />}</div>
         <div className="xe:min-w-0 xe:flex-1"><p className="xe:truncate xe:text-sm xe:font-medium">{doc?.title ?? (selected.loading ? "Loading…" : "Unavailable file")}</p><p className="xe:truncate xe:text-xs xe:text-muted-foreground">{doc?.filename}</p></div>
         {!disabled ? <div className="xe:flex xe:shrink-0 xe:gap-0.5">{props.field.hasMany ? <><Button type="button" size="icon-xs" variant="ghost" disabled={index === 0} aria-label="Move file up" onClick={() => reorder(index, -1)}><RiArrowUpLine /></Button><Button type="button" size="icon-xs" variant="ghost" disabled={index === ids.length - 1} aria-label="Move file down" onClick={() => reorder(index, 1)}><RiArrowDownLine /></Button></> : null}
           <Button type="button" size="icon-xs" variant="ghost" aria-label={`Remove ${doc?.title ?? "file"}`} onClick={() => props.onChange(props.field.hasMany ? ids.filter((item) => item !== id) : null)}><RiCloseLine /></Button></div> : null}

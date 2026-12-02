@@ -460,7 +460,17 @@ export interface UploadOptions {
 export const SYSTEM_KEYS = ["id", "slug", "status", "createdAt", "updatedAt"] as const;
 export type SystemKey = (typeof SYSTEM_KEYS)[number];
 
-export const UPLOAD_KEYS = ["filename", "mimeType", "filesize", "url", "width", "height"] as const;
+export const UPLOAD_KEYS = [
+  "filename",
+  "mimeType",
+  "filesize",
+  "url",
+  "width",
+  "height",
+  "focalX",
+  "focalY",
+  "blurDataURL",
+] as const;
 export type UploadKey = (typeof UPLOAD_KEYS)[number];
 
 /** Reserved internal `xenon_documents.collection` namespace for singleton globals. */
@@ -796,8 +806,18 @@ export type InferFieldsDraftInput<Fs> = Prettify<{
   -readonly [K in keyof Fs]?: InferFieldValue<Fs[K], "draft"> | null;
 }>;
 
+/** Optional upload metadata that callers may supply or update on upload collections (#25). */
+export interface UploadMetaInput {
+  /** Horizontal focal point (`0` = left, `0.5` = center, `1` = right). */
+  focalX?: number | null;
+  /** Vertical focal point (`0` = top, `0.5` = center, `1` = bottom). */
+  focalY?: number | null;
+  /** Small base64 `data:image/*` placeholder (LQIP). */
+  blurDataURL?: string | null;
+}
+
 /** Metadata managed by the storage layer on upload collections. */
-export interface UploadData {
+export interface UploadData extends UploadMetaInput {
   filename: string;
   mimeType: string;
   filesize: number;
@@ -833,7 +853,9 @@ export type InferCollectionType<C extends AnyCollection> = Prettify<
 >;
 
 /** Input accepted when creating a document. */
-export type InferCreateInput<C extends AnyCollection> = InferFieldsCreateInput<FieldsOf<C>>;
+export type InferCreateInput<C extends AnyCollection> = IsUpload<C> extends true
+  ? Prettify<InferFieldsCreateInput<FieldsOf<C>> & UploadMetaInput>
+  : InferFieldsCreateInput<FieldsOf<C>>;
 
 /** Output of draft-mode validation: every field optional and nullable (drafts may be incomplete). */
 export type InferDraftInput<C extends AnyCollection> = InferFieldsDraftInput<FieldsOf<C>>;

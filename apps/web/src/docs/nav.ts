@@ -43,6 +43,7 @@ export const nav: NavSection[] = [
       { title: "Rich text", slug: ["guides", "rich-text"] },
       { title: "Caching and revalidation", slug: ["guides", "caching"] },
       { title: "Uploads and media", slug: ["guides", "uploads"] },
+      { title: "Responsive images & Media", slug: ["guides", "responsive-images"] },
       { title: "Postgres", slug: ["guides", "postgres"] },
       { title: "S3-compatible storage", slug: ["guides", "storage-s3"] },
       { title: "Webhooks", slug: ["guides", "webhooks"] },

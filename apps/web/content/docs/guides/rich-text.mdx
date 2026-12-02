@@ -132,6 +132,26 @@ const html = renderRichTextToHtml(post.body, {
 
 A block without a renderer renders nothing. `components` still overrides any node type, for example `image` to use your framework's image component.
 
+To serve library images through an image CDN, override `image` with the [responsive image helpers](/docs/guides/responsive-images). The image node carries the same `width`, `height`, `blurDataURL`, `focalX` and `focalY` as the media document:
+
+```tsx
+import { cloudflareImageLoader, getImageProps, type XenonImageSource } from "xenon-cms";
+
+const loader = cloudflareImageLoader();
+
+<RichText
+  value={post.body}
+  components={{
+    image: ({ node }) => {
+      const source = { ...node.attrs, url: String(node.attrs?.src ?? "") } as XenonImageSource;
+      // `blurDataURL` is already applied through `style`; keep it off the <img>.
+      const { blurDataURL: _, ...props } = getImageProps(source, { loader, sizes: "(min-width: 768px) 720px, 100vw", placeholder: "blur" });
+      return <img {...props} loading="lazy" />;
+    },
+  }}
+/>;
+```
+
 Tables render as `<table>` with leading header rows in `<thead>`, `colspan`/`rowspan` on merged cells and a `<colgroup>` when columns were resized. Images carry `width` and `height` when both are known, which avoids layout shift.
 
 `richTextToPlainText()` puts table rows on separate lines. Full-text search also indexes the text fields of embedded blocks.

@@ -453,7 +453,11 @@ export function RichTextEditor(props: FieldInputProps) {
     {container ? <SlashMenu store={store} container={container} /> : null}
     {media ? <MediaPicker returnFocus={returnFocus} open={imagesOpen} onOpenChange={setImagesOpen} collection={media.slug} imagesOnly onChoose={(docs) => {
       const doc = docs[0];
-      if (doc?.url) editor.chain().focus().setImage({ src: doc.url, alt: doc.title, mediaId: doc.id, mediaCollection: media.slug } as { src: string; alt?: string }).run();
+      // Size, placeholder and focal point come along now; the API keeps them in sync with the media document on read.
+      if (doc?.url) editor.chain().focus().setImage({
+        src: doc.url, alt: doc.alt || doc.title, mediaId: doc.id, mediaCollection: media.slug,
+        width: doc.width ?? null, height: doc.height ?? null, blurDataURL: doc.blurDataURL ?? null, focalX: doc.focalX ?? null, focalY: doc.focalY ?? null,
+      } as { src: string; alt?: string }).run();
     }} /> : null}
   </div>;
 }

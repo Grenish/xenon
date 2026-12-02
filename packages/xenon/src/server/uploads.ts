@@ -1,7 +1,7 @@
 import { imageSize } from "image-size";
 import type { StorageAdapter } from "../adapters/types";
 import { XenonError } from "../core/errors";
-import type { AnyCollection, UploadData, UploadOptions } from "../core/types";
+import type { AnyCollection, UploadData, UploadMetaInput, UploadOptions } from "../core/types";
 import { keySegments } from "../storage/keys";
 import type { UploadFile } from "./types";
 
@@ -9,6 +9,107 @@ import type { UploadFile } from "./types";
 export const PRESIGN_SNIFF_BYTES = 64 * 1024;
 /** Default presigned upload URL and token lifetime in seconds (15 minutes). */
 export const PRESIGN_DEFAULT_EXPIRES_IN = 900;
+/** Maximum character length for a stored `blurDataURL` placeholder (16 KiB). */
+export const MAX_BLUR_DATA_URL_LENGTH = 16 * 1024;
+
+/** Allowed raster image data URLs for blur placeholders (never SVG or active markup). */
+const BLUR_DATA_URL_RE = /^data:image\/(?:png|jpeg|jpg|webp|avif|gif);base64,[A-Za-z0-9+/]+=*$/i;
+
+/** Validates a client-supplied `blurDataURL` (`data:image/*` base64 raster only, size-capped). */
+export function validateBlurDataURL(value: unknown): string | null {
+  if (value === null) return null;
+  if (typeof value !== "string") {
+    throw new XenonError("VALIDATION", "The submitted data is invalid.", [
+      { path: ["blurDataURL"], message: "blurDataURL must be a data:image/* string or null." },
+    ]);
+  }
+  const trimmed = value.trim();
+  if (!trimmed) {
+    throw new XenonError("VALIDATION", "The submitted data is invalid.", [
+      { path: ["blurDataURL"], message: "blurDataURL cannot be empty." },
+    ]);
+  }
+  if (trimmed.length > MAX_BLUR_DATA_URL_LENGTH) {
+    throw new XenonError("VALIDATION", "The submitted data is invalid.", [
+      { path: ["blurDataURL"], message: `blurDataURL exceeds the maximum size of ${MAX_BLUR_DATA_URL_LENGTH} bytes.` },
+    ]);
+  }
+  if (!BLUR_DATA_URL_RE.test(trimmed)) {
+    throw new XenonError("VALIDATION", "The submitted data is invalid.", [
+      { path: ["blurDataURL"], message: "blurDataURL must be a base64 data:image/(png|jpeg|webp|avif|gif) URL." },
+    ]);
+  }
+  return trimmed;
+}
+
+/** Validates a normalized focal point coordinate (`0`–`1` finite float, or `null`). */
+export function validateFocalCoord(value: unknown, key: "focalX" | "focalY"): number | null {
+  if (value === null) return null;
+  if (typeof value !== "number" || !Number.isFinite(value) || value < 0 || value > 1) {
+    throw new XenonError("VALIDATION", "The submitted data is invalid.", [
+      { path: [key], message: `${key} must be a number between 0 and 1.` },
+    ]);
+  }
+  return Math.round(value * 10_000) / 10_000;
+}
+
+/**
+ * Extracts and validates optional `focalX`, `focalY`, and `blurDataURL` overrides from upload `data`,
+ * returning a shallow copy of `data` without those keys so strict field validation only sees collection fields.
+ */
+export function extractUploadMetaOverrides(raw: unknown): { overrides: UploadMetaInput; fieldData: unknown } {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return { overrides: {}, fieldData: raw };
+  const obj = raw as Record<string, unknown>;
+  const out: UploadMetaInput = {};
+  let stripped = false;
+  if (Object.hasOwn(obj, "focalX")) {
+    if (obj.focalX !== undefined) out.focalX = validateFocalCoord(obj.focalX, "focalX");
+    stripped = true;
+  }
+  if (Object.hasOwn(obj, "focalY")) {
+    if (obj.focalY !== undefined) out.focalY = validateFocalCoord(obj.focalY, "focalY");
+    stripped = true;
+  }
+  if (Object.hasOwn(obj, "blurDataURL")) {
+    if (obj.blurDataURL !== undefined) out.blurDataURL = validateBlurDataURL(obj.blurDataURL);
+    stripped = true;
+  }
+  if (!stripped) return { overrides: out, fieldData: raw };
+  const rest = { ...obj };
+  delete rest.focalX;
+  delete rest.focalY;
+  delete rest.blurDataURL;
+  return { overrides: out, fieldData: rest };
+}
+
+/** Computes effective `focalX`, `focalY`, and `blurDataURL` for a stored upload document. */
+export function resolveUploadMetaValues(options: {
+  mimeType: string;
+  overrides: UploadMetaInput;
+  existing?: Record<string, unknown> | null;
+  replacedFile: boolean;
+}): { focalX: number | null; focalY: number | null; blurDataURL: string | null } {
+  const isImage = options.mimeType.startsWith("image/");
+  if (!isImage) {
+    return { focalX: null, focalY: null, blurDataURL: null };
+  }
+  const { overrides, existing, replacedFile } = options;
+  if (replacedFile) {
+    return {
+      focalX: overrides.focalX !== undefined ? overrides.focalX : 0.5,
+      focalY: overrides.focalY !== undefined ? overrides.focalY : 0.5,
+      blurDataURL: overrides.blurDataURL !== undefined ? overrides.blurDataURL : null,
+    };
+  }
+  const prevX = typeof existing?.focalX === "number" ? existing.focalX : null;
+  const prevY = typeof existing?.focalY === "number" ? existing.focalY : null;
+  const prevBlur = typeof existing?.blurDataURL === "string" ? existing.blurDataURL : null;
+  return {
+    focalX: overrides.focalX !== undefined ? overrides.focalX : prevX,
+    focalY: overrides.focalY !== undefined ? overrides.focalY : prevY,
+    blurDataURL: overrides.blurDataURL !== undefined ? overrides.blurDataURL : prevBlur,
+  };
+}
 
 export interface PreparedUpload {
   key: string;
