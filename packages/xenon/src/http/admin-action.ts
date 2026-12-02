@@ -211,7 +211,19 @@ export function toSummary(collection: AnyCollection, doc: Record<string, unknown
     url: typeof doc.url === "string" ? doc.url : null,
     mimeType: typeof doc.mimeType === "string" ? doc.mimeType : null,
     filename: typeof doc.filename === "string" ? doc.filename : null,
+    ...(typeof collection.url === "function" ? { href: publicUrl(collection, doc) } : {}),
   };
+}
+
+/** `collection.url(doc)`, or `null` when it returns nothing usable or throws. */
+function publicUrl(collection: AnyCollection, doc: Record<string, unknown>): string | null {
+  try {
+    const href = collection.url?.(doc);
+    return typeof href === "string" && href ? href : null;
+  } catch (err) {
+    console.warn(`[xenon] ${collection.slug}.url() threw for document ${String(doc.id)}:`, err);
+    return null;
+  }
 }
 
 export async function loadAdminDoc(xenon: XenonInstance, config: XenonConfig, collection: string, id: string, user: XenonUser) {

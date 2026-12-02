@@ -12,7 +12,7 @@ export interface SlashItem {
   id: string;
   title: string;
   description: string;
-  group: "Basic blocks" | "Lists" | "Media";
+  group: "Basic blocks" | "Lists" | "Media" | "Blocks";
   keywords: string[];
   icon: ComponentType<{ className?: string }>;
   /** Runs after the "/query" text has been removed. */

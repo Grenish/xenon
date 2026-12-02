@@ -114,9 +114,14 @@ Formatted text editor producing a ProseMirror/Tiptap document object.
 
 ```ts
 content: richText()
+content: richText({ blocks: [callout, cta] })
 ```
 
 Produces `{ type: "doc", content?: RichTextNode[] }`.
+
+| Option | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `blocks` | `readonly Block[]` | `undefined` | `defineBlock()` blocks editors can embed in the text. Their data is validated on write. See [Rich text](/docs/guides/rich-text). |
 
 ## media
 

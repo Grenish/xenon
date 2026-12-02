@@ -36,6 +36,7 @@ import {
   validatePopulate,
   validateSelect,
 } from "./populate";
+import { resolveRichTextRefs } from "./rich-text-refs";
 import { createSearchInput, searchTextFor, updateSearchInput } from "./search";
 import {
   PRESIGN_DEFAULT_EXPIRES_IN,
@@ -418,6 +419,7 @@ export function createXenon<Cfg extends XenonConfig>(
       await runFieldHooks("afterChange", collection.fields, { base, data: doc, originalDoc: p.previousDoc, ...run });
       await runEffectHooks(collection, "afterChange", { ...base, ...run, doc, previousDoc: p.previousDoc });
     }
+    await resolveRichText(collection, [doc], p.draft);
     return afterRead(collection, doc, p.draft, scope);
   }
 
@@ -672,6 +674,16 @@ export function createXenon<Cfg extends XenonConfig>(
     return { select, populate: pop?.spec, filters };
   }
 
+  /** Refreshes library images and internal links in rich text (#24); see `resolveRichTextRefs`. */
+  function resolveRichText(container: { fields: AnyCollection["fields"] }, docs: AnyDoc[], draft: boolean): Promise<void> {
+    return resolveRichTextRefs(
+      { db: requireDb(), getCollection: (s) => collections.get(s), collections: [...collections.values()], toDoc },
+      container,
+      docs,
+      draft,
+    );
+  }
+
   async function finalizeDocs(
     collection: AnyCollection,
     docs: AnyDoc[],
@@ -692,6 +704,7 @@ export function createXenon<Cfg extends XenonConfig>(
         afterRead: (c, doc) => afterRead(c, doc, draft, scope),
       });
     }
+    await resolveRichText(collection, docs, draft);
     const read = hasHooks(collection, "afterRead") || (scope.enforce && hasFieldAccess(collection.fields))
       ? await Promise.all(docs.map((d) => afterRead(collection, d, draft, scope)))
       : docs;
@@ -742,6 +755,7 @@ export function createXenon<Cfg extends XenonConfig>(
     toCollectionDoc: toDoc,
     notifyGlobal,
     readCollectionDoc: (collection, doc, ctx, draft) => afterRead(collection, doc, draft, scopeOf(ctx)),
+    resolveRichText,
   });
 
   const versionMethods = createVersionMethods({

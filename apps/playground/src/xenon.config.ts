@@ -33,11 +33,31 @@ const mediaCollection = defineCollection({
   },
 });
 
+/** Embedded in post bodies (`richText({ blocks })`), rendered by `<RichText blocks={...} />`. */
+const callout = defineBlock({
+  slug: "callout",
+  admin: { description: "A highlighted note inside the text" },
+  fields: {
+    tone: select({ options: ["info", "warning", "success"], defaultValue: "info" }),
+    title: text({ required: true }),
+    body: textarea({ rows: 3 }),
+  },
+});
+
+const cta = defineBlock({
+  slug: "cta",
+  labels: { singular: "Call to action" },
+  admin: { description: "A button that links somewhere" },
+  fields: { label: text({ required: true }), href: url({ required: true }) },
+});
+
 const posts = defineCollection({
   slug: "posts",
   slugFrom: "title",
   versions: true,
   trash: true,
+  // Rich text links to a post follow its slug.
+  url: (doc) => `/posts/${doc.slug}`,
   admin: { useAsTitle: "title", autosave: true },
   fields: {
     title: text({ required: true, maxLength: 200 }),
@@ -46,7 +66,7 @@ const posts = defineCollection({
     tags: select({ options: ["typescript", "nextjs", "cms"], hasMany: true }),
     featured: boolean({ defaultValue: false }),
     readingTime: number({ integer: true, min: 0 }),
-    body: richText(),
+    body: richText({ blocks: [callout, cta] }),
     cover: media({ relationTo: "media" }),
     related: relation({ relationTo: "posts", hasMany: true }),
   },

@@ -33,6 +33,8 @@ export interface GlobalRuntime {
   notifyGlobal: (slug: string, id: string, op: "update" | "unpublish", draft: boolean, eventMeta?: GlobalEventMeta) => Promise<void>;
   /** `afterRead` hooks + field-level read access for a populated collection document. */
   readCollectionDoc?: (collection: AnyCollection, doc: AnyDoc, ctx: CallContext, draft: boolean) => Promise<AnyDoc>;
+  /** Refreshes library images and internal links in rich text (#24). */
+  resolveRichText?: (container: { fields: AnyGlobal["fields"] }, docs: AnyDoc[], draft: boolean) => Promise<void>;
 }
 
 /** Looks up the singleton row for a global in `xenon_documents` (`collection = "_xenon_globals"`, `slug`). */
@@ -159,6 +161,7 @@ export function createGlobalMethods(
           ...(rt.readCollectionDoc ? { afterRead: (c: AnyCollection, d: AnyDoc) => rt.readCollectionDoc!(c, d, o, draft) } : {}),
         });
       }
+      await rt.resolveRichText?.(global, [doc], draft);
       if (select) {
         doc = applySelect(doc, select, pop?.spec, true);
       }

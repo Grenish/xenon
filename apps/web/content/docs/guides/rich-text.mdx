@@ -1,0 +1,141 @@
+---
+title: Rich text
+description: Tables, library images, links that follow a document's slug, and your own blocks embedded in the text, rendered the same way in React and plain HTML.
+---
+
+## Overview
+
+A `richText()` field is edited with a writing canvas in the admin and stored as ProseMirror/Tiptap JSON (`{ type: "doc", content: [...] }`). Besides headings, lists, quotes and code, editors can:
+
+- insert **tables**, with header rows and columns, merged cells and resizable columns;
+- pick **images from the media library**; the image follows the file when it is replaced;
+- **link to another document** by searching for it; the link follows the document when its slug changes;
+- embed **blocks** you define with `defineBlock()`, such as callouts, embeds or calls to action.
+
+Type `/` on an empty line for the block menu, or use the toolbar. Select text and press `⌘K` to add a link.
+
+## Embedded blocks
+
+Pass the blocks an editor may use to `richText({ blocks })`. They're the same `defineBlock()` blocks the `blocks()` field takes:
+
+```ts title="src/xenon.config.ts"
+import { defineBlock, defineCollection, richText, select, text, textarea, url } from "xenon-cms";
+
+const callout = defineBlock({
+  slug: "callout",
+  admin: { description: "A highlighted note inside the text" },
+  fields: {
+    tone: select({ options: ["info", "warning"], defaultValue: "info" }),
+    title: text({ required: true }),
+    body: textarea(),
+  },
+});
+
+const cta = defineBlock({
+  slug: "cta",
+  labels: { singular: "Call to action" },
+  fields: { label: text({ required: true }), href: url({ required: true }) },
+});
+
+export const posts = defineCollection({
+  slug: "posts",
+  fields: {
+    title: text({ required: true }),
+    body: richText({ blocks: [callout, cta] }),
+  },
+});
+```
+
+In the editor a block shows as a compact card with its first text value. **Edit** (or a double-click) opens a dialog with the block's fields; drag the handle to move it.
+
+Each block is stored as one node:
+
+```json
+{ "type": "xenonBlock", "attrs": { "id": "4b4f2287fea46df1", "blockType": "callout", "data": { "tone": "info", "title": "Heads up", "body": null } } }
+```
+
+On every write, `data` is validated against the block's fields (required fields, options, formats) and gets its defaults, exactly like a field of the document. Errors point at the node, for example `body.content.3.attrs.data.title`.
+
+<Callout>
+Block data is plain data inside one JSON value. Field hooks and field-level `access` aren't supported on fields of a rich text block, so `defineConfig` rejects them. `media` and `relation` values inside a block are stored as ids and are not populated.
+</Callout>
+
+## Links to documents
+
+Give a collection a `url` function that returns a document's public URL:
+
+```ts title="src/xenon.config.ts"
+export const posts = defineCollection({
+  slug: "posts",
+  slugFrom: "title",
+  url: (doc) => `/blog/${doc.slug}`,
+  fields: { /* ... */ },
+});
+```
+
+Editors can then type a title into the link field and pick the document. The link stores the document's id next to its address:
+
+```json
+{ "type": "link", "attrs": { "href": "/blog/hello-world", "docId": "8f2c…", "docCollection": "posts" } }
+```
+
+Whenever the text is read (Local API, REST, MCP or the admin), Xenon calls `url(doc)` for the linked document and replaces `href`. Renaming a slug therefore never breaks a link. Draft reads use the target's working copy; published reads use its published version. If the target was deleted, the stored `href` stays as it was.
+
+<Callout>
+Caching: a page cached with `xenonTags.collection("posts")` is refreshed when a post changes. If its text links to documents of another collection, also tag that collection (for example `xenonTags.collection("pages")`) so a renamed page refreshes the links pointing at it.
+</Callout>
+
+## Images from the media library
+
+The image button and the `/image` command open the media library. The image node keeps the media document's id:
+
+```json
+{ "type": "image", "attrs": { "src": "/api/xenon/_files/media/…/fox.png", "alt": "A fox", "mediaId": "6d69…", "mediaCollection": "media", "width": 1200, "height": 800 } }
+```
+
+On read Xenon refreshes `src`, `width` and `height` (and `blurDataURL`, `focalX` and `focalY` when the media collection has them) from the live media document. When the image has no alt text of its own, the media document's `alt` is used. Images added by URL in older documents keep working unchanged.
+
+## Rendering
+
+`<RichText>` from `xenon-cms/react` and `renderRichTextToHtml()` from `xenon-cms/html` produce the same markup. Pass a renderer per block slug:
+
+```tsx title="app/blog/[slug]/page.tsx"
+import { RichText } from "xenon-cms/react";
+import type { InferRichTextBlockData } from "xenon-cms";
+
+<RichText
+  value={post.body}
+  blocks={{
+    callout: ({ data }) => {
+      const { tone, title, body } = data as InferRichTextBlockData<typeof callout>;
+      return (
+        <aside className={`callout callout-${tone}`}>
+          <strong>{title}</strong>
+          {body ? <p>{body}</p> : null}
+        </aside>
+      );
+    },
+    cta: ({ data }) => <a className="button" href={String(data.href)}>{String(data.label)}</a>,
+  }}
+/>;
+```
+
+```ts title="Without React"
+import { escapeHtml, renderRichTextToHtml } from "xenon-cms/html";
+
+const html = renderRichTextToHtml(post.body, {
+  blocks: {
+    callout: ({ data }) => `<aside class="callout">${escapeHtml(String(data.title))}</aside>`,
+  },
+});
+```
+
+A block without a renderer renders nothing. `components` still overrides any node type, for example `image` to use your framework's image component.
+
+Tables render as `<table>` with leading header rows in `<thead>`, `colspan`/`rowspan` on merged cells and a `<colgroup>` when columns were resized. Images carry `width` and `height` when both are known, which avoids layout shift.
+
+`richTextToPlainText()` puts table rows on separate lines. Full-text search also indexes the text fields of embedded blocks.
+
+## AI agents (MCP)
+
+The [MCP server](/docs/guides/mcp) describes the block node format and each block's fields in the tool schema of every rich text field, so an agent can write callouts, tables and document links that pass validation.

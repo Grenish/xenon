@@ -21,24 +21,63 @@ export type Prettify<T> = { [K in keyof T]: T[K] } & {};
  * (e.g. TanStack Start `createServerFn` return types, RSC props). */
 export type RichTextAttrs = { [key: string]: JsonValue };
 
-export interface RichTextMark {
+export type RichTextMark = {
   type: string;
   attrs?: RichTextAttrs;
-}
+};
 
-/** A ProseMirror / Tiptap JSON node. */
-export interface RichTextNode {
+/** A ProseMirror / Tiptap JSON node. (Type aliases, not interfaces, so documents are `JsonValue`s too.) */
+export type RichTextNode = {
   type: string;
   attrs?: RichTextAttrs;
   content?: RichTextNode[];
   marks?: RichTextMark[];
   text?: string;
-}
+};
 
 /** A ProseMirror / Tiptap JSON document (`editor.getJSON()`). */
-export interface RichTextDocument {
+export type RichTextDocument = {
   type: "doc";
   content?: RichTextNode[];
+};
+
+/**
+ * Node and mark attributes Xenon adds to rich text (#24). All optional, so older documents still
+ * read and validate.
+ *
+ * - **Embedded block** (`richText({ blocks })`): `{ type: "xenonBlock", attrs: { id, blockType, data } }`,
+ *   where `data` holds the block's field values.
+ * - **Library image**: `{ type: "image", attrs: { src, alt, title, mediaId, mediaCollection, width,
+ *   height, blurDataURL, focalX, focalY } }`. `src` is a snapshot; when `mediaId` is set the API
+ *   refreshes it (and the size/placeholder fields) from the live media document on every read.
+ * - **Internal link** (mark `link`): `{ href, docId, docCollection }`. `href` is a snapshot; the API
+ *   replaces it with the target collection's `url(doc)` on read, so links survive slug changes.
+ * - **Tables**: `table` > `tableRow` > `tableHeader` | `tableCell` (`attrs: { colspan, rowspan,
+ *   colwidth }`, `colwidth` being an array of pixel widths or `null`).
+ */
+export interface RichTextBlockAttrs {
+  id: string;
+  blockType: string;
+  data: { [key: string]: JsonValue };
+}
+
+export interface RichTextImageAttrs {
+  src: string;
+  alt?: string | null;
+  title?: string | null;
+  mediaId?: string | null;
+  mediaCollection?: string | null;
+  width?: number | null;
+  height?: number | null;
+  blurDataURL?: string | null;
+  focalX?: number | null;
+  focalY?: number | null;
+}
+
+export interface RichTextLinkAttrs {
+  href: string;
+  docId?: string | null;
+  docCollection?: string | null;
 }
 
 /* -------------------------------------------------------------------------- */
@@ -243,7 +282,14 @@ export interface SelectFieldOptions extends BaseFieldOptions<string | readonly s
   hasMany?: boolean;
 }
 
-export interface RichTextFieldOptions extends BaseFieldOptions<RichTextDocument> {}
+export interface RichTextFieldOptions extends BaseFieldOptions<RichTextDocument> {
+  /**
+   * Blocks editors can embed in the text (#24), made with `defineBlock()`. Stored as
+   * `{ type: "xenonBlock", attrs: { id, blockType, data } }` nodes; their `data` is validated against the
+   * block's fields. Render them with `<RichText blocks={...} />` or `renderRichTextToHtml(value, { blocks })`.
+   */
+  blocks?: readonly AnyBlock[];
+}
 
 export interface RelationshipFieldOptions extends BaseFieldOptions<string | readonly string[]>, IndexableFieldOptions {
   /** Slug of the target collection. */
@@ -472,6 +518,12 @@ export interface CollectionConfig<
   trash?: boolean;
   /** Turns this into an upload (media) collection. */
   upload?: Up;
+  /**
+   * The public URL of a document, e.g. `(doc) => \`/blog/${doc.slug}\`` (#24). Rich text links to a
+   * document store its id; the API fills in this URL on every read, so links survive slug changes.
+   * Return nullish when a document has no page. Server-only.
+   */
+  url?: (doc: CollectionHookDoc<Fs, Up>) => string | null | undefined;
   admin?: CollectionAdminOptions<Fs, CollectionHookDoc<Fs, Up>>;
   access?: CollectionAccess;
   /** Lifecycle hooks (see `CollectionHooks`). Server-only. */
@@ -496,6 +548,8 @@ export interface AnyCollection {
   versions?: VersionsOption;
   trash?: boolean;
   upload?: boolean | UploadOptions;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  url?: (doc: any) => string | null | undefined;
   admin?: {
     useAsTitle?: string;
     defaultColumns?: readonly string[];
@@ -793,6 +847,9 @@ type CollectionsOf<Cfg> = Cfg extends { collections: infer Cs extends readonly A
 
 /** A block value as read (`{ id, blockType, ...fields }`). */
 export type InferBlockType<B extends AnyBlock> = BlockValue<B, "read">;
+
+/** The `data` of a block embedded in rich text (#24): the block's field values, as read. */
+export type InferRichTextBlockData<B extends AnyBlock> = B extends { fields: infer Fs } ? FieldsValue<Fs, "read"> : never;
 
 /** Union of collection slugs in a config. */
 export type CollectionSlug<Cfg> = CollectionsOf<Cfg>["slug"];

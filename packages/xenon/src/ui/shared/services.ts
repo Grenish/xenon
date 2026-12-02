@@ -67,6 +67,8 @@ export interface DocSummary {
   url?: string | null;
   mimeType?: string | null;
   filename?: string | null;
+  /** Collections with `url(doc)`: the document's public URL (rich text links, #24). */
+  href?: string | null;
 }
 
 export interface SearchInput {
