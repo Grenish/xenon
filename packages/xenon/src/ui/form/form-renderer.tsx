@@ -3,6 +3,7 @@
 import { useId } from "react";
 import { isConditionMet } from "../../core/condition";
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel, FieldLegend, FieldSet } from "../components/field";
+import { useFieldComponent } from "../shared/admin-extensions";
 import type { ClientField } from "../shared/client-config";
 import { BooleanField, NumberField, SelectField, TextareaField, TextField } from "./basic-fields";
 import { ArrayField, BlocksField, GroupField } from "./container-fields";
@@ -25,6 +26,9 @@ export interface FormRendererProps {
 }
 
 function Control(props: FieldInputProps) {
+  // A custom input registered for `admin.component` (#27) replaces the built-in one.
+  const Custom = useFieldComponent(props.field.admin.component);
+  if (Custom) return <Custom {...props} />;
   switch (props.field.type) {
     case "text": return <TextField {...props} />;
     case "textarea": return <TextareaField {...props} />;

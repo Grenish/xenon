@@ -44,6 +44,8 @@ export type {
   SelectGlobalInput,
 } from "./core/global";
 export { defineConfig, getCollection, XenonConfigError } from "./core/config";
+export { definePlugin } from "./core/plugins";
+export type { PluginAdditions, PluginCollections, PluginGlobals, XenonPlugin } from "./core/plugins";
 export { XenonError, isXenonError } from "./core/errors";
 export type { XenonErrorCode } from "./core/errors";
 export {

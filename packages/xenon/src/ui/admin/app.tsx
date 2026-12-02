@@ -2,6 +2,7 @@
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { AdminRouteData, AdminShellPayload } from "../../http/admin-loader";
 import { type AdminRouter, createHistoryRouter } from "../shared/router";
+import type { AdminComponents } from "../shared/admin-extensions";
 import { AdminRoot } from "./root";
 import { AdminRouteView } from "./route-view";
 import { type AdminAction, fetchAdminData } from "./runtime";
@@ -21,6 +22,8 @@ export interface AdminAppProps {
   router?: AdminRouter;
   /** Rendered while there is no shell yet (e.g. an initial `redirect` payload is being followed). */
   fallback?: ReactNode;
+  /** Custom field inputs by key, for fields with `admin.component` (#27). */
+  components?: AdminComponents;
 }
 
 const MAX_REDIRECTS = 5;
@@ -47,7 +50,7 @@ function fallbackShell(apiPath: string): AdminShellPayload {
  * Re-loads data on every navigation, Back/Forward and `router.refresh()`, follows `redirect` payloads and keeps the
  * previous view on screen while the next one loads. Used by the mounted SPA (`createAdminHandler`) and React hosts.
  */
-export function AdminApp({ initialData, apiPath, action, router: hostRouter, fallback = null }: AdminAppProps): ReactNode {
+export function AdminApp({ initialData, apiPath, action, router: hostRouter, fallback = null, components }: AdminAppProps): ReactNode {
   const [data, setData] = useState<AdminRouteData>(initialData);
   const loadedHref = useRef<string | null>(null);
   const inflight = useRef<AbortController | null>(null);
@@ -155,6 +158,8 @@ export function AdminApp({ initialData, apiPath, action, router: hostRouter, fal
       roles={shell.roles}
       apiKeys={shell.apiKeys}
       auth={shell.auth}
+      branding={shell.branding}
+      components={components}
     >
       <AdminRouteView data={data} />
     </AdminRoot>

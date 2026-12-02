@@ -1,0 +1,102 @@
+---
+title: Branding and custom inputs
+description: White-label the admin with your product name and logo, and replace any field's input with your own React component.
+---
+
+## Branding
+
+Put your name and logo on the admin with `admin` options in `defineConfig`:
+
+```ts title="src/xenon.config.ts"
+export default defineConfig({
+  collections,
+  admin: {
+    title: "Acme CMS",
+    logo: { light: "/acme-mark.svg", dark: "/acme-mark-dark.svg" },
+    icon: "/favicon.png",
+  },
+});
+```
+
+| Option | Type | Notes |
+| --- | --- | --- |
+| `title` | `string` | Replaces "Xenon" in the sidebar, on the sign-in screen and in the browser tab. Up to 60 characters. |
+| `logo` | `string` or `{ light, dark? }` | Image URL(s) that replace the Xenon mark. `dark` is used with the dark theme. Square-ish images work best. |
+| `icon` | `string` | Favicon for the admin's browser tab. |
+
+In Next.js, give the admin route its title and icon with `adminMetadata()`:
+
+```tsx title="app/admin/[[...segments]]/page.tsx"
+import { AdminPage, adminMetadata } from "xenon-cms/next";
+import config from "@/xenon.config";
+
+export const metadata = adminMetadata(config); // "Acme CMS Admin", your icon, noindex
+```
+
+The mounted admin (`createAdminHandler`) uses `admin.title` and `admin.icon` for its page automatically.
+
+## Custom field inputs
+
+Any field can use your own input. In the config, name the component with `admin.component`. The config stays server-side, so it holds a key, not the component:
+
+```ts title="src/xenon.config.ts"
+accent: text({ admin: { component: "color-picker" } }),
+```
+
+Write the component. It receives the same props as Xenon's built-in inputs: `value`, `onChange(value)`, `id`, `disabled`, `field` (its label, options, limits…), plus `aria-invalid` and `aria-describedby` for the field's error and description:
+
+```tsx title="components/color-picker.tsx"
+"use client";
+import type { FieldInputProps } from "xenon-cms/next";
+
+export function ColorPicker({ id, value, onChange, disabled, ...aria }: FieldInputProps) {
+  return (
+    <input
+      id={id}
+      type="color"
+      value={typeof value === "string" ? value : "#000000"}
+      disabled={disabled}
+      aria-invalid={aria["aria-invalid"]}
+      aria-describedby={aria["aria-describedby"]}
+      onChange={(event) => onChange(event.target.value)}
+    />
+  );
+}
+```
+
+Then register it under the same key where the admin is mounted.
+
+### Next.js
+
+```tsx title="app/admin/[[...segments]]/page.tsx"
+import { ColorPicker } from "@/components/color-picker";
+
+const components = { "color-picker": ColorPicker };
+
+export default function Page(props) {
+  return <AdminPage config={config} action={action} components={components} {...props} />;
+}
+```
+
+### Other frameworks
+
+With the mounted admin (Astro, SvelteKit, Nuxt, Hono, Express, Cloudflare Workers…), bundle your own admin entry that calls `mountAdmin` and serve it in place of the prebuilt script:
+
+```tsx title="admin-client.tsx"
+import { mountAdmin } from "xenon-cms/admin-app";
+import { ColorPicker } from "./components/color-picker";
+
+mountAdmin({ components: { "color-picker": ColorPicker } });
+```
+
+Build it with your app's bundler (Vite, esbuild, Bun…) to a same-origin URL, and point the handler at it:
+
+```ts
+createAdminHandler(config, { clientScript: "/admin-client.js" });
+```
+
+Your bundle includes React, so install `react` and `react-dom` (19). The admin's stylesheet still comes from Xenon.
+
+<Callout>
+A key with no registered component falls back to the built-in input (and warns once in the browser console), so a missing registration never breaks editing. Validation still runs on the server: a custom input can't store a value the field's rules reject.
+</Callout>

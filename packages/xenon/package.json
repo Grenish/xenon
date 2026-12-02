@@ -108,6 +108,14 @@
       "types": "./dist/mcp.d.ts",
       "import": "./dist/mcp.js"
     },
+    "./plugins": {
+      "types": "./dist/plugins.d.ts",
+      "import": "./dist/plugins.js"
+    },
+    "./admin-app": {
+      "types": "./dist/admin-app.d.ts",
+      "import": "./dist/admin-app.js"
+    },
     "./admin-assets": {
       "types": "./dist/admin-assets.d.ts",
       "import": "./dist/admin-assets.js"

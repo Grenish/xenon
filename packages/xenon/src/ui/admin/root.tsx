@@ -13,6 +13,31 @@ import { TwoFactorReminder } from "./two-factor";
 import { acquireColorScheme, type AdminTheme, applyColorScheme, useAdminTheme, useSystemDark } from "./theme-store";
 import { PresenceHeartbeat } from "./presence";
 import { AdminShell } from "./shell";
+import { type AdminBranding, type AdminComponents, AdminExtensionsProvider } from "../shared/admin-extensions";
+
+/**
+ * Branded browser tab (#27): the title's "Xenon" becomes `admin.title`, and `admin.icon` becomes the
+ * favicon. Only when branding is set, so a host's own <title> / metadata is left alone otherwise.
+ */
+function useBrandingHead(branding: AdminBranding | null) {
+  const title = branding?.title ?? null;
+  const icon = branding?.icon ?? null;
+  useEffect(() => {
+    if (!title) return;
+    if (!document.title || /\bXenon\b/.test(document.title)) document.title = document.title ? document.title.replace(/\bXenon\b/g, title) : title;
+  }, [title]);
+  useEffect(() => {
+    if (!icon) return;
+    let link = document.head.querySelector<HTMLLinkElement>('link[rel="icon"][data-xenon]');
+    if (!link) {
+      link = document.createElement("link");
+      link.rel = "icon";
+      link.dataset.xenon = "";
+      document.head.appendChild(link);
+    }
+    link.href = icon;
+  }, [icon]);
+}
 
 export interface AdminRootProps {
   theme: AdminTheme;
@@ -35,12 +60,16 @@ export interface AdminRootProps {
   apiKeys?: boolean;
   /** Auth features (shell `auth`). */
   auth?: AdminAuthFeatures;
+  /** White-label branding (shell `branding`, #27). */
+  branding?: AdminBranding | null;
+  /** Custom field inputs by key, for fields with `admin.component` (#27). */
+  components?: AdminComponents;
   children: ReactNode;
 }
 
 const EMPTY_GLOBALS: ClientGlobal[] = [];
 
-function SignedIn({ basePath, apiPath, collections, globals, user, presenceToken, children }: Omit<AdminRootProps, "theme" | "action" | "router" | "user" | "presignedUploads" | "roles" | "apiKeys" | "auth"> & { user: AdminUserInfo }) {
+function SignedIn({ basePath, apiPath, collections, globals, user, presenceToken, children }: Omit<AdminRootProps, "theme" | "action" | "router" | "user" | "presignedUploads" | "roles" | "apiKeys" | "auth" | "branding" | "components"> & { user: AdminUserInfo }) {
   const services = useServices();
   const safeGlobals = globals ?? EMPTY_GLOBALS;
   const value = useMemo(
@@ -57,7 +86,7 @@ function SignedIn({ basePath, apiPath, collections, globals, user, presenceToken
 }
 
 /** Root of the admin: scoped `.xenon-admin` element, theme, portals, toasts and runtime services. */
-export function AdminRoot({ theme, basePath, apiPath, action, router, collections, globals, user, presenceToken, presignedUploads, roles, apiKeys, auth, children }: AdminRootProps) {
+export function AdminRoot({ theme, basePath, apiPath, action, router, collections, globals, user, presenceToken, presignedUploads, roles, apiKeys, auth, branding, components, children }: AdminRootProps) {
   const rootRef = useRef<HTMLDivElement | null>(null);
   const [portal, setPortal] = useState<HTMLElement | null>(null);
   const current = useAdminTheme(theme);
@@ -73,7 +102,10 @@ export function AdminRoot({ theme, basePath, apiPath, action, router, collection
     applyColorScheme(document.documentElement, dark);
   }, [dark]);
 
+  useBrandingHead(branding ?? null);
+
   const runtime = (
+    <AdminExtensionsProvider components={components} branding={branding}>
     <AdminRuntimeProvider basePath={basePath} apiPath={apiPath} action={action} theme={theme} presignedUploads={presignedUploads} roles={roles} apiKeys={apiKeys} auth={auth}>
       {user ? (
         <SignedIn basePath={basePath} apiPath={apiPath} collections={collections} globals={globals} user={user} presenceToken={presenceToken}>
@@ -83,6 +115,7 @@ export function AdminRoot({ theme, basePath, apiPath, action, router, collection
         children
       )}
     </AdminRuntimeProvider>
+    </AdminExtensionsProvider>
   );
 
   return (

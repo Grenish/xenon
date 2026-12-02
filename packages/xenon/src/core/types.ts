@@ -4,6 +4,7 @@
  */
 import type { DatabaseAdapter, PresenceStore, StorageAdapter, Where, WhereOperators } from "../adapters/types";
 import type { AnyGlobal } from "./global";
+import type { XenonPlugin } from "./plugins";
 import type { AnyCollectionHooks, CollectionHooks, FieldHooks } from "./hooks";
 
 /* -------------------------------------------------------------------------- */
@@ -143,6 +144,12 @@ export interface FieldAdminOptions {
   placeholder?: string;
   /** Show this field only when sibling data matches. See `FieldCondition`. */
   condition?: FieldCondition;
+  /**
+   * A custom input registered on the client under this key (#27), e.g. `"color-picker"`:
+   * `<AdminPage components={{ "color-picker": ColorPicker }} />` in Next.js, `mountAdmin({ components })`
+   * for the mounted admin. Unknown keys fall back to the built-in input.
+   */
+  component?: string;
 }
 
 export interface FieldValidateContext {
@@ -661,6 +668,21 @@ export interface XenonRoleOptions {
   description?: string;
 }
 
+/** `config.admin`: where the admin is mounted, and white-label branding (#27). */
+export interface XenonAdminOptions {
+  /** URL path of the admin. Default `"/admin"`. */
+  path?: string;
+  /** Your product name: replaces "Xenon" in the sidebar, the sign-in screen and the browser tab. */
+  title?: string;
+  /**
+   * Your logo, replacing the Xenon mark: an image URL (or path under your public folder), or
+   * `{ light, dark }` for a version that reads on the dark theme. Square-ish images work best.
+   */
+  logo?: string | { light: string; dark?: string };
+  /** Favicon URL for the admin's browser tab. */
+  icon?: string;
+}
+
 export interface XenonConfigInput<
   Cs extends readonly AnyCollection[] = readonly AnyCollection[],
   Gs extends readonly AnyGlobal[] = readonly AnyGlobal[],
@@ -670,7 +692,7 @@ export interface XenonConfigInput<
   db?: DatabaseAdapter;
   storage?: StorageAdapter;
   auth?: XenonAuthConfig;
-  admin?: { path?: string };
+  admin?: XenonAdminOptions;
   api?: { path?: string };
   /**
    * Live presence and soft locks in the admin. Default: kept in server memory (no database
@@ -690,6 +712,11 @@ export interface XenonConfigInput<
   auditLog?: boolean | XenonAuditLogConfig;
   /** Optional Streamable HTTP MCP server mounted at `{api}/{mcp.path}` (via `mcpServer()` from `xenon-cms/mcp`). */
   mcp?: McpPlugin;
+  /**
+   * Config-transform plugins (#27), e.g. `plugins: [seo({ collections: ["posts"] }), redirects()]`.
+   * Applied in order by `defineConfig`, before validation.
+   */
+  plugins?: readonly XenonPlugin[];
 }
 
 export interface XenonConfig<
@@ -697,7 +724,7 @@ export interface XenonConfig<
   Gs extends readonly AnyGlobal[] = readonly AnyGlobal[],
 > extends XenonConfigInput<Cs, Gs> {
   globals: Gs;
-  admin: { path: string };
+  admin: XenonAdminOptions & { path: string };
   api: { path: string };
 }
 

@@ -81,6 +81,7 @@ export function AdminRouteView({ data }: { data: AdminViewData }): ReactNode {
           page={data.page}
           totalPages={data.totalPages}
           query={data.query}
+          canCreate={data.canCreate !== false}
         />
       );
     case "document-new":

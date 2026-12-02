@@ -26,7 +26,7 @@ import { type AccessOp, evaluateAccess } from "../server/access";
 import { deniedFields, deniedPaths, hasFieldAccess } from "../server/field-access";
 import { signPresenceToken } from "../server/presence";
 import type { ApiKeyInfo, XenonInstance } from "../server/types";
-import { type ClientCollection, type ClientGlobal, toClientCollection, toClientGlobal } from "../ui/shared/client-config";
+import { type AdminBranding, type ClientCollection, type ClientGlobal, toAdminBranding, toClientCollection, toClientGlobal } from "../ui/shared/client-config";
 import { type ListFilter, listFiltersToWhere, parseListFilters } from "../ui/shared/list-filters";
 import {
   type AccountSession,
@@ -78,6 +78,8 @@ export interface AdminShellPayload {
   apiKeys?: boolean;
   /** Auth features (#22): email (invites), two-factor and its reminder cadence. */
   auth?: { email: boolean; twoFactor: boolean; remindEveryDays: number | false };
+  /** White-label branding from `config.admin` (#27); `null` = Xenon's own. */
+  branding?: AdminBranding | null;
 }
 
 /** Field-level access for the current user on one document, as schema paths (`seo.title`, `items.caption`). */
@@ -116,6 +118,8 @@ export type AdminRouteData =
       totalPages: number;
       /** `status`: `all`, `published`, `draft` or `trash`; `filter`: the applied list filters (#18). */
       query: { q: string; status: string; sort: string; filter: ListFilter[] };
+      /** `false` when the user may not create documents here (the "New" button is hidden). */
+      canCreate?: boolean;
       shell: AdminShellPayload;
     }
   | {
@@ -351,6 +355,7 @@ export async function loadAdminData(options: LoadAdminDataOptions): Promise<Admi
         user: null,
         presenceToken: null,
         presignedUploads: false,
+        branding: toAdminBranding(config.admin),
       },
     };
   }
@@ -389,6 +394,7 @@ export async function loadAdminData(options: LoadAdminDataOptions): Promise<Admi
     roles: roleOptions(config),
     apiKeys: xenon.supportsApiKeys,
     auth: { email: adminAuthOptions(config).passwordReset, twoFactor: twoFactorSettings(config).enabled, remindEveryDays: twoFactorSettings(config).remindEveryDays },
+    branding: toAdminBranding(config.admin),
   };
 
   // ------------------------------------------------------------------ dashboard
@@ -469,6 +475,7 @@ export async function loadAdminData(options: LoadAdminDataOptions): Promise<Admi
         page: res.page,
         totalPages: res.totalPages,
         query: { q, status: trash ? "trash" : (status ?? "all"), sort: q && !rawSort ? "" : sort, filter },
+        canCreate: await allows("collections", collection.slug, collection.access?.create, "create", user),
         shell,
       };
     } catch (err) {

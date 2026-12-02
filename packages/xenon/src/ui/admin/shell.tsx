@@ -39,7 +39,7 @@ import { useAdmin } from "../shared/admin-context";
 import type { ClientCollection } from "../shared/client-config";
 import { AdminLink as Link, useAdminPathname, useAdminRouter } from "../shared/router";
 import { adminRoutes } from "../shared/services";
-import { ElementMark } from "./brand";
+import { BrandMark, useBrandName } from "./brand";
 import { CommandPalette } from "./command-palette";
 import { guardNavigation } from "./dirty-guard";
 import { initials } from "./format";
@@ -126,13 +126,14 @@ function SidebarNav({ onNavigate }: { onNavigate?: () => void }) {
 /** Product and scope: the mark, the name, and the site this admin edits. */
 function Brand() {
   const { basePath } = useAdmin();
+  const brandName = useBrandName();
   const [host, setHost] = useState("");
   useEffect(() => setHost(window.location.host), []);
   return (
     <Link href={adminRoutes.dashboard(basePath)} className="xe:flex xe:min-w-0 xe:items-center xe:gap-2.5 xe:rounded-md xe:px-1.5 xe:py-1 xe:transition-colors xe:hover:bg-sidebar-accent/60">
-      <ElementMark className="xe:size-7 xe:rounded-[6px] xe:text-[12.5px]" />
+      <BrandMark />
       <span className="xe:flex xe:min-w-0 xe:flex-col">
-        <span className="xe:text-sm xe:font-semibold xe:leading-tight xe:tracking-[-0.01em]">Xenon</span>
+        <span className="xe:truncate xe:text-sm xe:font-semibold xe:leading-tight xe:tracking-[-0.01em]">{brandName}</span>
         <span className="xe:truncate xe:text-xs xe:leading-tight xe:text-muted-foreground" suppressHydrationWarning>{host || "Content"}</span>
       </span>
     </Link>

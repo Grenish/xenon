@@ -1,5 +1,6 @@
 import { cacheLife, cacheTag } from "next/cache";
 import { getXenon, xenonTags } from "xenon-cms/next";
+import { findRedirect } from "xenon-cms/plugins";
 import config, { type Post } from "@/xenon.config";
 
 /** Published posts via the Local API — cached, and invalidated automatically when editors publish. */
@@ -25,4 +26,12 @@ export async function getMediaUrl(id: string | null | undefined) {
   if (!id) return null;
   const media = await getXenon(config).findById({ collection: "media", id });
   return media ? { url: media.url, alt: media.alt, width: media.width, height: media.height } : null;
+}
+
+/** A redirect for `path` from the redirects plugin's table (cached until a redirect changes). */
+export async function getRedirect(path: string) {
+  "use cache";
+  cacheTag(xenonTags.collection("redirects"), xenonTags.collection("posts"));
+  cacheLife("max");
+  return findRedirect(getXenon(config), path);
 }

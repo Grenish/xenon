@@ -39,6 +39,8 @@ export interface CollectionListViewProps {
   totalPages: number;
   /** `status`: `all`, `published`, `draft` or `trash`. */
   query: { q: string; status: string; sort: string; filter?: ListFilter[] };
+  /** `false` hides the "New" buttons (no create access). Default `true`. */
+  canCreate?: boolean;
 }
 
 const SIMPLE: ClientField["type"][] = ["text", "select", "number", "boolean", "textarea"];
@@ -77,7 +79,7 @@ function isImage(row: DocSummary) {
   return !!row.url && (row.mimeType?.startsWith("image/") ?? false);
 }
 
-export function CollectionListView({ collection, rows, totalDocs, page, totalPages, query }: CollectionListViewProps) {
+export function CollectionListView({ collection, rows, totalDocs, page, totalPages, query, canCreate = true }: CollectionListViewProps) {
   const { basePath, services } = useAdmin();
   const router = useAdminRouter();
   const pathname = useAdminPathname();
@@ -251,9 +253,9 @@ export function CollectionListView({ collection, rows, totalDocs, page, totalPag
             {collection.admin.description ?? `${totalDocs.toLocaleString()} ${noun(totalDocs)}${filtered ? " match" : ""}`}
           </p>
         </div>
-        <Link href={newHref} className={cn(buttonVariants(), "xe:gap-1.5")}>
+        {canCreate ? <Link href={newHref} className={cn(buttonVariants(), "xe:gap-1.5")}>
           <RiAddLine className="xe:size-4" /> {collection.upload ? "Upload" : `New ${collection.labels.singular.toLowerCase()}`}
-        </Link>
+        </Link> : null}
       </header>
 
       {/* Filters: status as underline tabs on one full-width rule, search at its right end. */}
@@ -336,11 +338,11 @@ export function CollectionListView({ collection, rows, totalDocs, page, totalPag
                   <button type="button" className={buttonVariants({ variant: "outline" })} onClick={() => { clearTimeout(searchTimer.current); setSearch(""); update({ q: null, status: null, filter: null, page: null }); }}>
                     Clear filters
                   </button>
-                ) : (
+                ) : canCreate ? (
                   <Link href={newHref} className={buttonVariants()}>
                     <RiAddLine className="xe:size-4" /> {collection.upload ? "Upload a file" : `New ${collection.labels.singular.toLowerCase()}`}
                   </Link>
-                )}
+                ) : null}
               </EmptyContent>
             </Empty>
           </div>

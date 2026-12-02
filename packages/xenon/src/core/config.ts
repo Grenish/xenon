@@ -3,6 +3,7 @@ import { validateGlobalsConfig } from "./global";
 import type { AnyBlock, AnyCollection, Field, XenonAuthConfig, XenonConfig, XenonConfigInput } from "./types";
 import { SYSTEM_KEYS, UPLOAD_KEYS } from "./types";
 import { MIN_AUTOSAVE_INTERVAL } from "./collection";
+import { applyPlugins, type PluginCollections, type PluginGlobals, type XenonPlugin } from "./plugins";
 import { CONDITION_OPERATORS } from "./condition";
 import { COLLECTION_HOOK_NAMES, FIELD_HOOK_NAMES } from "./hooks";
 import { isJsonValue, selectOptionValues, validateFieldValue } from "./validation";
@@ -139,6 +140,10 @@ function validateFields(
     }
 
     if (field.admin?.condition !== undefined) validateCondition(slug, at, key, field.admin.condition, fields);
+    const component = field.admin?.component;
+    if (component !== undefined && (typeof component !== "string" || !/^[\w:./-]{1,100}$/.test(component))) {
+      fail(slug, at, `admin.component must be a component key such as "color-picker" (letters, digits, "-", "_", ":", "." or "/").`);
+    }
     validateHooks(slug, at, (field as { hooks?: unknown }).hooks, FIELD_HOOK_NAMES);
 
     switch (field.type) {
@@ -306,10 +311,15 @@ function validateVersioning(c: AnyCollection): void {
  */
 export function defineConfig<
   const Cs extends readonly AnyCollection[],
+  // No default: with one, TypeScript stops inferring plugin tuples built from generic calls.
+  // biome-ignore lint/suspicious/noExplicitAny: any plugin, whatever it adds.
+  const Ps extends readonly XenonPlugin<any>[],
   const Gs extends readonly AnyGlobal[] = readonly [],
 >(
-  config: XenonConfigInput<Cs, Gs>,
-): XenonConfig<Cs, Gs> {
+  input: Omit<XenonConfigInput<Cs, Gs>, "plugins"> & { plugins?: Ps },
+): XenonConfig<PluginCollections<Cs, Ps>, PluginGlobals<Gs, Ps>> {
+  // Plugins first, so what they add is validated like everything else.
+  const config = applyPlugins(input as XenonConfigInput, (message) => new XenonConfigError(message)) as XenonConfigInput<Cs, Gs>;
   const bySlug = new Map<string, AnyCollection>();
   for (const c of config.collections) {
     if (typeof c.slug !== "string" || !SLUG_RE.test(c.slug)) {
@@ -335,12 +345,30 @@ export function defineConfig<
     );
   }
 
+  validateAdminOptions(config.admin);
+
   return {
     ...config,
     globals: (config.globals ?? []) as Gs,
-    admin: { path: normalizePath(config.admin?.path ?? "/admin") },
+    admin: { ...config.admin, path: normalizePath(config.admin?.path ?? "/admin") },
     api: { path: normalizePath(config.api?.path ?? "/api/xenon") },
+  } as unknown as XenonConfig<PluginCollections<Cs, Ps>, PluginGlobals<Gs, Ps>>;
+}
+
+/** Branding options (#27): strings that end up in the admin's HTML. */
+function validateAdminOptions(admin: XenonConfigInput["admin"]): void {
+  if (admin === undefined) return;
+  const fail = (message: string) => {
+    throw new XenonConfigError(`[xenon] Invalid admin config: ${message}`);
   };
+  const isText = (v: unknown) => typeof v === "string" && v.trim().length > 0;
+  if (admin.title !== undefined && (!isText(admin.title) || admin.title.length > 60)) fail("admin.title must be a non-empty string of at most 60 characters.");
+  if (admin.icon !== undefined && !isText(admin.icon)) fail("admin.icon must be an image URL.");
+  const logo = admin.logo;
+  if (logo !== undefined) {
+    const ok = isText(logo) || (typeof logo === "object" && logo !== null && isText(logo.light) && (logo.dark === undefined || isText(logo.dark)));
+    if (!ok) fail("admin.logo must be an image URL or { light, dark? } image URLs.");
+  }
 }
 
 const ROLE_RE = /^[a-z][a-z0-9_-]{0,63}$/;

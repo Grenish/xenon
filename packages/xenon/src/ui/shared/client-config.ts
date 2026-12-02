@@ -91,6 +91,23 @@ export interface ClientGlobal {
   };
 }
 
+/** White-label branding as the admin client receives it (`config.admin.title` / `logo` / `icon`, #27). */
+export interface AdminBranding {
+  /** Replaces "Xenon" in the sidebar, the sign-in screen and the browser tab. */
+  title: string | null;
+  /** Image URLs that replace the Xenon mark (`dark` for the dark theme). */
+  logo: { light: string; dark: string | null } | null;
+  /** Favicon URL. */
+  icon: string | null;
+}
+
+/** The branding from `config.admin`, or `null` when none is set. */
+export function toAdminBranding(admin: { title?: string; logo?: string | { light: string; dark?: string }; icon?: string } | undefined): AdminBranding | null {
+  if (!admin || (admin.title === undefined && admin.logo === undefined && admin.icon === undefined)) return null;
+  const logo = admin.logo === undefined ? null : typeof admin.logo === "string" ? { light: admin.logo, dark: null } : { light: admin.logo.light, dark: admin.logo.dark ?? null };
+  return { title: admin.title?.trim() || null, logo, icon: admin.icon ?? null };
+}
+
 /** `readingTime` → `Reading time`, `post_tags` → `Post tags`. */
 export function humanize(key: string): string {
   const words = key

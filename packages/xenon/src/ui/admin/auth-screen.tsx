@@ -19,7 +19,8 @@ import { Input } from "../components/input";
 import { Spinner } from "../components/spinner";
 import { AdminLink, useAdminRouter } from "../shared/router";
 import { adminRoutes } from "../shared/services";
-import { ElementTile, Wordmark } from "./brand";
+import { BrandTile, BrandWordmark } from "./brand";
+import { useAdminBranding } from "../shared/admin-extensions";
 import { useAdminRuntime } from "./runtime";
 
 declare const __XENON_VERSION__: string;
@@ -56,6 +57,7 @@ const ProviderIcon = ({ id }: { id: string }) =>
 export function AuthScreen({ mode, options, token, account, error: initialError }: AuthScreenProps) {
   const [host, setHost] = useState("");
   useEffect(() => setHost(window.location.host), []);
+  const branding = useAdminBranding();
   const [twoFactor, setTwoFactor] = useState(false);
 
   let body: ReactNode;
@@ -77,21 +79,25 @@ export function AuthScreen({ mode, options, token, account, error: initialError 
 
   return (
     <div className="xe:flex xe:min-h-dvh xe:bg-frame">
-      {/* The frame: Xenon's element tile and what this admin is for. */}
+      {/* The frame: the brand tile (Xenon's element tile unless white-labelled) and what this admin is for. */}
       <aside className="xe:hidden xe:w-[40%] xe:max-w-[560px] xe:flex-col xe:justify-between xe:p-10 xe:lg:flex">
-        <ElementTile />
+        <BrandTile />
         <div className="xe:flex xe:flex-col xe:gap-3">
           <p className="xe:max-w-sm xe:text-[22px] xe:leading-[1.35] xe:font-medium xe:tracking-[-0.01em] xe:text-foreground">
             Write, review and publish the content behind <span suppressHydrationWarning>{host || "your site"}</span>.
           </p>
-          <p className="xe:text-sm xe:text-muted-foreground">Xenon{XENON_VERSION === "dev" ? "" : ` ${XENON_VERSION}`} · content lives in your codebase, edits go live without a deploy.</p>
+          {branding?.title ? (
+            <p className="xe:text-sm xe:text-muted-foreground">{branding.title}</p>
+          ) : (
+            <p className="xe:text-sm xe:text-muted-foreground">Xenon{XENON_VERSION === "dev" ? "" : ` ${XENON_VERSION}`} · content lives in your codebase, edits go live without a deploy.</p>
+          )}
         </div>
       </aside>
 
       {/* The sheet. */}
       <div className="xe:flex xe:flex-1 xe:flex-col xe:bg-background xe:lg:my-2 xe:lg:mr-2 xe:lg:rounded-[var(--radius-sheet)] xe:lg:border xe:lg:border-border">
         <header className="xe:flex xe:h-16 xe:items-center xe:px-6 xe:lg:hidden">
-          <Wordmark />
+          <BrandWordmark />
         </header>
         <main className="xe:mx-auto xe:flex xe:w-full xe:max-w-[23rem] xe:flex-1 xe:flex-col xe:justify-center xe:px-6 xe:pb-16 xe:lg:px-0">{body}</main>
       </div>

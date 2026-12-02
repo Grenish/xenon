@@ -1,0 +1,151 @@
+---
+title: Plugins
+description: Add SEO fields, a redirects table and site-wide search with first-party plugins, or write your own config-transform plugin.
+---
+
+## Overview
+
+A Xenon plugin is a plain function from config to config. List plugins in `defineConfig`; they run in order **before** the config is validated, so the collections and fields they add are checked exactly like your own:
+
+```ts title="src/xenon.config.ts"
+import { defineConfig } from "xenon-cms";
+import { redirects, search, seo } from "xenon-cms/plugins";
+
+export default defineConfig({
+  collections: [posts, pages, media],
+  plugins: [
+    seo({ collections: ["posts", "pages"], uploads: "media" }),
+    redirects({ collections: ["posts", "pages"] }),
+    search({ collections: ["posts", "pages"] }),
+  ],
+});
+```
+
+What a plugin adds is part of your types: `post.seo.title` is typed, and `xenon.find({ collection: "redirects" })` knows the redirects collection.
+
+## seo()
+
+Adds an **SEO** group to the collections and globals you name, shown in the editor's sidebar:
+
+| Field | Type | Notes |
+| --- | --- | --- |
+| `seo.title` | text (max 70) | Search result and browser tab title. |
+| `seo.description` | textarea (max 160) | The snippet under the title. |
+| `seo.canonical` | url | Only when the page's main address is elsewhere. |
+| `seo.noIndex` | boolean | Hide the page from search engines. |
+| `seo.image` | media | Social image. Only when you pass `uploads`. |
+
+| Option | Type | Notes |
+| --- | --- | --- |
+| `collections` | `string[]` | Collections that get the group. |
+| `globals` | `string[]` | Globals that get the group (e.g. a home page). |
+| `uploads` | `string` | Upload collection for the social image. |
+| `group` | `object` | Extra options for the group, e.g. `{ admin: { position: "main" } }`. |
+
+Turn a document into page metadata with `seoMetadata()`. Its result has the shape Next.js `generateMetadata` returns:
+
+```ts title="app/blog/[slug]/page.tsx"
+import { seoMetadata } from "xenon-cms/plugins";
+
+export async function generateMetadata({ params }) {
+  const post = await getPost((await params).slug);
+  return seoMetadata(post, {
+    siteName: "Acme",
+    titleTemplate: "%s · Acme",
+    baseUrl: "https://acme.com",
+    fallbackTitle: post.title,
+    fallbackDescription: post.excerpt,
+    image: imageUrl, // e.g. from populate: { seo: { image: true } }
+  });
+}
+```
+
+Without a metadata API (Astro, SvelteKit, plain HTML), render the tags with `seoTags(seoMetadata(doc))`.
+
+## redirects()
+
+Adds a **Redirects** collection (under Settings in the admin). A redirect has a `from` path, a destination and a status code (301, 302, 307 or 308). The destination is a path or URL, or a document of one of the collections you name. A document destination follows that collection's `url(doc)`, so renaming a slug doesn't break the redirect.
+
+| Option | Type | Notes |
+| --- | --- | --- |
+| `collections` | `string[]` | Collections a redirect may point at. Each needs a [`url` function](/docs/guides/rich-text#links-to-documents). |
+| `slug` | `string` | Collection slug. Default `"redirects"`. |
+| `group` | `string` | Admin sidebar group. Default `"Settings"`. |
+
+`from` paths are normalized (no origin, query or trailing slash) and unique. Look a request up with `findRedirect()`, for example in Next.js middleware (`proxy.ts`), where a redirect gets a real 301/308 status:
+
+```ts title="src/proxy.ts"
+import { NextResponse, type NextRequest } from "next/server";
+import { getXenon } from "xenon-cms/next";
+import { findRedirect } from "xenon-cms/plugins";
+import xenonConfig from "@/xenon.config";
+
+export async function proxy(request: NextRequest) {
+  const hit = await findRedirect(getXenon(xenonConfig), request.nextUrl.pathname);
+  if (hit) return NextResponse.redirect(new URL(hit.destination, request.url), hit.statusCode);
+}
+
+export const config = { matcher: ["/((?!api|admin|_next|.*\\..*).*)"] };
+```
+
+`findRedirect()` returns `{ destination, statusCode, permanent }`, or `null` when there's no redirect or its target document is unpublished or gone.
+
+## search()
+
+Adds one site-wide search index. A **Search index** collection holds a row per *published* document of the collections you name, kept in sync by hooks: publishing adds or updates the row, unpublishing and deleting remove it, drafts never reach it. Searching that one collection uses Xenon's [full-text search](/docs/guides/querying), so results from every collection are ranked together.
+
+```ts
+search({
+  collections: {
+    posts: { fields: ["title", "excerpt", "body"] },
+    pages: { excerpt: (doc) => doc.summary },
+  },
+});
+```
+
+| Option | Type | Notes |
+| --- | --- | --- |
+| `collections` | `string[]` or `{ [slug]: options }` | Per collection: `fields` (what feeds the index), `title(doc)`, `excerpt(doc)`. |
+| `slug` | `string` | Index collection slug. Default `"search"`. |
+| `group` | `string` | Admin sidebar group. Default `"Settings"`. |
+
+Query it with `searchSite()`:
+
+```ts
+import { searchSite } from "xenon-cms/plugins";
+
+const { results } = await searchSite(getXenon(config), "zebra", { limit: 10 });
+// [{ title, excerpt, url, collection, docId, id }]
+```
+
+Each result's `url` comes from the collection's `url(doc)`. The index is readable by anyone (it only holds published content) and writable only by the plugin's hooks. After adding the plugin to a site with existing content, or after changing the indexed fields, rebuild it once:
+
+```ts
+import { reindexSearch } from "xenon-cms/plugins";
+
+await reindexSearch(getXenon(config), { collections: ["posts", "pages"] });
+```
+
+## Writing a plugin
+
+Use `definePlugin(name, transform)`. Return a new config; don't mutate the one you receive:
+
+```ts title="plugins/reading-time.ts"
+import { definePlugin, number } from "xenon-cms";
+
+export const readingTime = (slugs: string[]) =>
+  definePlugin("reading-time", (config) => ({
+    ...config,
+    collections: config.collections.map((c) =>
+      slugs.includes(c.slug)
+        ? { ...c, fields: { ...c.fields, readingTime: number({ integer: true, admin: { position: "sidebar", readOnly: true } }) } }
+        : c,
+    ),
+  }));
+```
+
+To make what your plugin adds show up in types, describe it in the type parameter: `definePlugin<{ fields: { posts: { readingTime: NumberField } } }>(…)`, with `collections`, `globals`, `fields` (per collection) and `globalFields` (per global). The source of `seo()` is a complete example.
+
+<Callout>
+Plugins run once, inside `defineConfig`. A plugin can add collections, globals, fields and hooks, but it can't add other plugins.
+</Callout>

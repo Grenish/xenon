@@ -82,6 +82,7 @@ export default defineConfig([
       "presence/redis": "src/presence/redis.ts",
       cloudflare: "src/cloudflare/index.ts",
       mcp: "src/mcp/index.ts",
+      plugins: "src/plugins/index.ts",
     },
     platform: "node",
     splitting: true,
@@ -110,6 +111,13 @@ export default defineConfig([
     splitting: false,
     treeshake: false,
     banner: { js: '"use client";' },
+  },
+  {
+    ...shared,
+    // `mountAdmin` for hand-built admin bundles (#27); the admin UI itself comes from `xenon-cms/client`.
+    entry: { "admin-app": "src/spa/admin-app.ts" },
+    platform: "browser",
+    splitting: false,
   },
   {
     ...shared,

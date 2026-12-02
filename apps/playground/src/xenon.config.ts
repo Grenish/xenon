@@ -23,6 +23,7 @@ import type { InferCollectionType } from "xenon-cms";
 import { pgliteAdapter } from "xenon-cms/pglite";
 import { postgresAdapter } from "xenon-cms/postgres";
 import { LocalStorageAdapter } from "xenon-cms/storage/local";
+import { redirects, search, seo } from "xenon-cms/plugins";
 
 const mediaCollection = defineCollection({
   slug: "media",
@@ -66,13 +67,14 @@ const posts = defineCollection({
     tags: select({ options: ["typescript", "nextjs", "cms"], hasMany: true }),
     featured: boolean({ defaultValue: false }),
     readingTime: number({ integer: true, min: 0 }),
+    // A custom admin input (#27): registered as "color-picker" in app/admin/[[...segments]]/page.tsx.
+    accent: text({ pattern: /^#[0-9a-f]{6}$/i, admin: { component: "color-picker", position: "sidebar", description: "Accent color for this post's page." } }),
     body: richText({ blocks: [callout, cta] }),
     cover: media({ relationTo: "media" }),
     related: relation({ relationTo: "posts", hasMany: true }),
   },
 });
 
-export type Post = InferCollectionType<typeof posts>;
 
 const hero = defineBlock({
   slug: "hero",
@@ -135,8 +137,16 @@ export type Page = InferCollectionType<typeof pages>;
 
 export type Media = InferCollectionType<typeof mediaCollection>;
 
-export default defineConfig({
+const config = defineConfig({
   collections: [posts, pages, mediaCollection],
+  // White-label branding (#27): the admin shows this name and logo instead of Xenon's.
+  admin: { title: "Playground", logo: "/icon.svg" },
+  // Config-transform plugins (#27): an SEO group on posts, a redirects table, and site-wide search.
+  plugins: [
+    seo({ collections: ["posts"], uploads: "media" }),
+    redirects({ collections: ["posts"] }),
+    search({ collections: { posts: {}, pages: {} } }),
+  ],
   // DATABASE_URL → real Postgres; otherwise an embedded PGlite database in .xenon/ (zero setup).
   db: process.env.DATABASE_URL
     ? postgresAdapter({ connectionString: process.env.DATABASE_URL })
@@ -146,3 +156,8 @@ export default defineConfig({
     apiKeys: process.env.XENON_API_KEY ? [{ key: process.env.XENON_API_KEY, role: "editor", name: "playground" }] : [],
   },
 });
+
+export default config;
+
+/** A post as the Local API returns it, including the `seo` group the plugin adds. */
+export type Post = InferCollectionType<(typeof config)["collections"][0]>;

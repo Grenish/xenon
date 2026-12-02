@@ -101,8 +101,9 @@ export function DocumentEditor({ collection, doc }: { collection: ClientCollecti
   const title = documentTitle(collection, data);
   const canvasId = useId();
   // Document canvas: the title field and the first rich-text field form the writing surface.
-  const titleField = collection.fields.find((field) => field.name === collection.admin.useAsTitle && (field.type === "text" || field.type === "textarea") && !field.admin.hidden);
-  const bodyField = collection.fields.find((field) => field.type === "richText" && !field.admin.hidden && field.admin.position !== "sidebar");
+  // Fields with a custom input (`admin.component`) render through the form, not the canvas.
+  const titleField = collection.fields.find((field) => field.name === collection.admin.useAsTitle && (field.type === "text" || field.type === "textarea") && !field.admin.hidden && !field.admin.component);
+  const bodyField = collection.fields.find((field) => field.type === "richText" && !field.admin.hidden && field.admin.position !== "sidebar" && !field.admin.component);
   const canvasMode = !collection.upload && !!(titleField || bodyField);
   const presence = useDocPresence({ collection: collection.slug, id: current?.id ?? null, title, version: current?.updatedAt ?? null, edit: true });
   // Soft lock: while someone else holds it this tab is read-only (until it takes over).
