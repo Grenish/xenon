@@ -31,7 +31,7 @@ function setup() {
 describe("P5 integration", () => {
   test("OpenAPI advertises locale and fallbackLocale with the configured codes", () => {
     const { config } = setup();
-    const spec = generateOpenApiSpec(config) as { paths: Record<string, Record<string, { parameters?: { name: string; schema: { enum?: string[] } }[] }>> };
+    const spec = generateOpenApiSpec(config) as unknown as { paths: Record<string, Record<string, { parameters?: { name: string; schema: { enum?: string[] } }[] }>> };
     const list = spec.paths["/posts"]!.get!.parameters!;
     expect(list.find((p) => p.name === "locale")?.schema.enum).toEqual(["en", "fr", "all"]);
     expect(list.find((p) => p.name === "fallbackLocale")?.schema.enum).toEqual(["en", "fr", "false"]);
@@ -39,7 +39,7 @@ describe("P5 integration", () => {
     expect(create.map((p) => p.name)).toContain("locale");
     expect(create.map((p) => p.name)).not.toContain("fallbackLocale");
     // Without localization: no locale params at all.
-    const plain = generateOpenApiSpec(defineConfig({ collections: [defineCollection({ slug: "a", fields: { t: text() } })] })) as typeof spec;
+    const plain = generateOpenApiSpec(defineConfig({ collections: [defineCollection({ slug: "a", fields: { t: text() } })] })) as unknown as typeof spec;
     expect((plain.paths["/a"]!.get!.parameters ?? []).some((p) => p.name === "locale")).toBe(false);
   });
 
