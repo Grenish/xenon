@@ -1,6 +1,6 @@
 import { english, type Translate } from "../admin/messages";
 import { isConditionMet } from "../../core/condition";
-import { translationValue } from "./locale-values";
+import { isTextInput, translationValue } from "./locale-values";
 import { newRowId } from "../../core/row-id";
 import type { ClientBlock, ClientCollection, ClientField } from "../shared/client-config";
 import type { AdminDoc } from "../shared/services";
@@ -74,9 +74,11 @@ export function newBlock(block: ClientBlock): Record<string, unknown> {
 
 function normalizeValue(field: ClientField, value: unknown): unknown {
   if (field.localized && isRecord(value)) {
+    // The input clears its active slot on edit. An untouched empty string from the API is explicit.
+    if (isTextInput(field)) return value;
     return Object.fromEntries(Object.entries(value).map(([code, v]) => [code, normalizeValue({ ...field, localized: false }, v)]));
   }
-  if ((field.type === "text" || field.type === "textarea" || field.type === "email" || field.type === "url" || field.type === "date") && value === "" && field.defaultValue !== "") {
+  if (isTextInput(field) && value === "" && field.defaultValue !== "") {
     return null;
   }
   if (field.type === "group" && isRecord(value)) return normalizeFormData(field.fields ?? [], value);

@@ -69,11 +69,13 @@ const translations = await xenon.findById({
 // translations?.title is { en: "The orchard", fr: "Le verger" }
 ```
 
-A single-locale write merges that translation into the stored map. Shared fields such as `byline` keep one value. Include existing row IDs when updating a shared array or blocks field so translations follow their rows through reordering. Use `locale: "all"` to import or edit whole maps. Each map you supply replaces the previous map, and omitted fields retain their values. Use `null` to clear an optional translation. Required fields must have a value in the default locale when published.
+A single-locale write merges that translation into the stored map. Shared fields such as `byline` keep one value. Include existing row IDs when updating a shared array or blocks field so translations follow their rows through reordering. Use `locale: "all"` to import or edit whole maps. Each map you supply replaces the previous map, and omitted fields retain their values. Required fields must have a value in the default locale when published.
+
+Fallback applies to missing and `null` translations. The API treats `""`, `false`, `0` and `[]` as explicit values. Clearing a translated text input in the admin sends `null` for that language so fallback can resume. A configured field default still applies in the default locale.
 
 The same options apply to collection lists, globals, versions and REST requests. For example, `GET /api/xenon/posts?locale=fr-CA&fallbackLocale=false` returns exact translations. `PATCH /api/xenon/posts/{id}?locale=fr` takes a body such as `{"title":"Le verger"}`. You can pass a locale code as `fallbackLocale` to select an alternative fallback chain. MCP tools that read or write documents also accept the locale options.
 
-Filters and sorts on translated fields use their resolved values in the requested language before pagination. A query with `locale: "all"` uses default-language values for filtering and sorting. Full-text search matches indexed text across all translations. Populated documents and resolved rich text use the same content locale as the parent. The raw `"all"` form preserves relation IDs and rich-text snapshots inside translation maps.
+Filters and sorts on translated fields use their resolved values in the requested language before pagination. A query with `locale: "all"` uses the default locale’s own values for filtering and sorting, even if `fallbackLocale` is set. Full-text search matches indexed text across all translations. Populated documents and resolved rich text use the same content locale as the parent. The raw `"all"` form preserves relation IDs and rich-text snapshots inside translation maps.
 
 ## Edit and publish
 

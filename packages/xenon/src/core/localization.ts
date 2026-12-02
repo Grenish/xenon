@@ -83,7 +83,8 @@ export function localeChain(loc: Locales | undefined, options: LocaleOptions = {
   if (!loc.chains.has(code) || (fallbackLocale !== undefined && fallbackLocale !== false && !loc.chains.has(fallbackLocale))) {
     throw new XenonError("BAD_REQUEST", "Unknown content locale.");
   }
-  if (fallbackLocale === false || (fallbackLocale === undefined && !loc.fallback)) return [code];
+  // Raw reads keep maps. Filters and sorts always use the default slot for this view.
+  if (locale === "all" || fallbackLocale === false || (fallbackLocale === undefined && !loc.fallback)) return [code];
   return [...new Set([code, ...loc.chains.get(fallbackLocale ?? code)!, loc.defaultLocale])];
 }
 
