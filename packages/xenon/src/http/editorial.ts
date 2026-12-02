@@ -10,6 +10,7 @@
  *
  * Every response is private (`no-store`): versions and schedules expose unpublished content.
  */
+import { parseLocaleOptions } from "./query";
 import { safeEqual } from "../auth";
 import { XenonError } from "../core/errors";
 import type { XenonConfig } from "../core/types";
@@ -81,8 +82,8 @@ export async function handleEditorialRoute(
   helpers: { user: Awaited<ReturnType<XenonInstance["getUser"]>>; ifMatch?: string },
 ): Promise<Response> {
   const [collection, id, kind, versionId, action] = segments as [string, string, string, string?, string?];
-  const shared = { collection, id, user: helpers.user, overrideAccess: false, [CALL_SOURCE]: "api" as const };
   const params = new URL(request.url).searchParams;
+  const shared = { ...parseLocaleOptions(params), collection, id, user: helpers.user, overrideAccess: false, [CALL_SOURCE]: "api" as const };
   const method = request.method;
 
   if (kind === "restore" && method === "POST") return json(await xenon.restore(shared));

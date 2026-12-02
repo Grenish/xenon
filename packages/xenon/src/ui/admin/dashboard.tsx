@@ -1,4 +1,5 @@
 "use client";
+import { useTranslation } from "./language";
 import { RiAddLine, RiArrowDownSLine, RiArrowRightLine, RiImageLine } from "@remixicon/react";
 import { type ReactNode, useEffect, useMemo, useState } from "react";
 import { Button } from "../components/button";
@@ -8,7 +9,7 @@ import { useAdmin } from "../shared/admin-context";
 import type { ClientCollection } from "../shared/client-config";
 import { AdminLink as Link, useAdminRouter } from "../shared/router";
 import { adminRoutes, type DashboardData, type DashboardDoc } from "../shared/services";
-import { StatusBadge, formatDate, timeAgo } from "./format";
+import { StatusBadge, useAdminDates } from "./format";
 import { DocPeers } from "./presence";
 import { collectionIcon } from "./shell";
 
@@ -35,6 +36,7 @@ const STATE = {
  * the state of every document; the queue beside it is where the work starts.
  */
 export function DashboardView({ data }: { data: DashboardData }) {
+  const tr = useTranslation();
   const { collections } = useAdmin();
   const bySlug = useMemo(() => new Map(collections.map((c) => [c.slug, c])), [collections]);
   const content = data.collections.filter((s) => !bySlug.get(s.slug)?.upload);
@@ -46,9 +48,9 @@ export function DashboardView({ data }: { data: DashboardData }) {
   const changed = sum("changed");
 
   const finding = !hasDrafts
-    ? `${plural(sum("total"), "document")} across ${plural(content.length, "collection")}.`
+    ? tr("dashboard.across", { value: plural(sum("total"), "document"), value2: plural(content.length, "collection") })
     : drafts + changed === 0
-      ? "Everything is published and up to date."
+      ? tr("dashboard.everythingIsPublishedAndUpToDate")
       : [drafts ? `${plural(drafts, "draft")}` : "", changed ? `${plural(changed, "live document")} with unpublished changes` : ""].filter(Boolean).join(" and ") +
         ` ${drafts + changed === 1 ? "is" : "are"} waiting for review.`;
 
@@ -56,7 +58,7 @@ export function DashboardView({ data }: { data: DashboardData }) {
     <div className="xe:flex xe:flex-col xe:gap-6">
       <header className="xe:flex xe:flex-wrap xe:items-start xe:justify-between xe:gap-4">
         <div className="xe:flex xe:flex-col xe:gap-1">
-          <h1 className="xe:text-[22px] xe:font-semibold xe:leading-tight xe:tracking-[-0.01em]">Overview</h1>
+          <h1 className="xe:text-[22px] xe:font-semibold xe:leading-tight xe:tracking-[-0.01em]">{tr("common.overview")}</h1>
           <p className="xe:text-sm xe:text-muted-foreground">{finding}</p>
         </div>
         <NewMenu collections={collections} />
@@ -67,21 +69,21 @@ export function DashboardView({ data }: { data: DashboardData }) {
       <div className="xe:grid xe:gap-6 xe:lg:grid-cols-3">
         <Panel
           className="xe:lg:col-span-2"
-          title="Waiting to publish"
-          meta={hasDrafts ? (data.attentionTotal ? `${plural(data.attentionTotal, "document")}, oldest first` : undefined) : "Drafts are off for every collection"}
+          title={tr("dashboard.waitingToPublish")}
+          meta={hasDrafts ? (data.attentionTotal ? tr("dashboard.oldestFirst", { value: plural(data.attentionTotal, "document") }) : undefined) : tr("dashboard.draftsAreOffForEveryCollection")}
         >
           {data.attention.length ? (
-            <DocRows docs={data.attention.slice(0, 5)} bySlug={bySlug} action="Review" />
+            <DocRows docs={data.attention.slice(0, 5)} bySlug={bySlug} action={tr("dashboard.review")} />
           ) : (
-            <EmptyRow>{hasDrafts ? "Nothing is waiting. Every draft has been published." : "Turn on drafts in a collection to review changes before they go live."}</EmptyRow>
+            <EmptyRow>{hasDrafts ? tr("dashboard.nothingIsWaitingEveryDraftHasBeenPublished") : tr("dashboard.turnOnDraftsInACollectionToReviewChangesBeforeThey")}</EmptyRow>
           )}
         </Panel>
         <Activity days={data.activity.days} edited={data.activity.edited} created={data.activity.created} />
       </div>
 
       <div className="xe:grid xe:gap-6 xe:lg:grid-cols-3">
-        <Panel className="xe:lg:col-span-2" title="Recently edited" meta="Across every collection">
-          {data.recent.length ? <DocRows docs={data.recent.slice(0, 6)} bySlug={bySlug} /> : <EmptyRow>Nothing here yet. Create your first document to get started.</EmptyRow>}
+        <Panel className="xe:lg:col-span-2" title={tr("dashboard.recentlyEdited")} meta={tr("dashboard.acrossEveryCollection")}>
+          {data.recent.length ? <DocRows docs={data.recent.slice(0, 6)} bySlug={bySlug} /> : <EmptyRow>{tr("dashboard.nothingHereYetCreateYourFirstDocumentToGetStarted")}</EmptyRow>}
         </Panel>
         {uploads.length ? <MediaPanel data={data} bySlug={bySlug} count={media.count} bytes={media.bytes} /> : null}
       </div>
@@ -92,20 +94,21 @@ export function DashboardView({ data }: { data: DashboardData }) {
 /* ------------------------------------------------------------------ pieces */
 
 function NewMenu({ collections }: { collections: ClientCollection[] }) {
+  const tr = useTranslation();
   const { basePath } = useAdmin();
   const router = useAdminRouter();
   if (collections.length === 1) {
     const c = collections[0]!;
-    return <Button onClick={() => router.push(adminRoutes.create(basePath, c.slug))}><RiAddLine data-icon="inline-start" />New {c.labels.singular.toLowerCase()}</Button>;
+    return <Button onClick={() => router.push(adminRoutes.create(basePath, c.slug))}><RiAddLine data-icon="inline-start" />{tr("dashboard.new2")} {c.labels.singular.toLowerCase()}</Button>;
   }
   return (
     <DropdownMenu>
-      <DropdownMenuTrigger render={<Button />}><RiAddLine data-icon="inline-start" />New<RiArrowDownSLine data-icon="inline-end" /></DropdownMenuTrigger>
+      <DropdownMenuTrigger render={<Button />}><RiAddLine data-icon="inline-start" />{tr("dashboard.new2")}<RiArrowDownSLine data-icon="inline-end" /></DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="xe:w-48">
         <DropdownMenuGroup>
           {collections.map((c) => {
             const Icon = collectionIcon(c);
-            return <DropdownMenuItem key={c.slug} onClick={() => router.push(adminRoutes.create(basePath, c.slug))}><Icon />{c.upload ? `Upload to ${c.labels.plural.toLowerCase()}` : c.labels.singular}</DropdownMenuItem>;
+            return <DropdownMenuItem key={c.slug} onClick={() => router.push(adminRoutes.create(basePath, c.slug))}><Icon />{c.upload ? tr("common.uploadTo", { value: c.labels.plural.toLowerCase() }) : c.labels.singular}</DropdownMenuItem>;
           })}
         </DropdownMenuGroup>
       </DropdownMenuContent>
@@ -144,19 +147,20 @@ function Pipeline({ content, bySlug, hasDrafts, media, totals }: {
   media: { count: number; bytes: number } | null;
   totals: { live: number; changed: number; drafts: number; total: number };
 }) {
+  const tr = useTranslation();
   const { basePath } = useAdmin();
   const cells: { key: string; label: string; value: number; note: string; swatch?: string }[] = hasDrafts
     ? [
-        { key: "live", label: STATE.live.label, value: totals.live, note: "published, up to date", swatch: STATE.live.swatch },
-        { key: "changed", label: STATE.changed.label, value: totals.changed, note: "edits not yet published", swatch: STATE.changed.swatch },
-        { key: "draft", label: STATE.draft.label, value: totals.drafts, note: "never published", swatch: STATE.draft.swatch },
+        { key: "live", label: STATE.live.label, value: totals.live, note: tr("dashboard.publishedUpToDate"), swatch: STATE.live.swatch },
+        { key: "changed", label: STATE.changed.label, value: totals.changed, note: tr("dashboard.editsNotYetPublished"), swatch: STATE.changed.swatch },
+        { key: "draft", label: STATE.draft.label, value: totals.drafts, note: tr("dashboard.neverPublished"), swatch: STATE.draft.swatch },
       ]
-    : [{ key: "total", label: "Documents", value: totals.total, note: `across ${plural(content.length, "collection")}` }];
-  if (media) cells.push({ key: "media", label: "Media files", value: media.count, note: `${formatBytes(media.bytes)} stored` });
+    : [{ key: "total", label: tr("dashboard.documents"), value: totals.total, note: tr("dashboard.across2", { value: plural(content.length, "collection") }) }];
+  if (media) cells.push({ key: "media", label: tr("dashboard.mediaFiles"), value: media.count, note: tr("dashboard.stored", { value: formatBytes(media.bytes) }) });
 
   return (
     <section aria-labelledby="xe-pipeline" className="xe:rounded-lg xe:border xe:border-border xe:bg-card">
-      <h2 id="xe-pipeline" className="xe:sr-only">Publishing</h2>
+      <h2 id="xe-pipeline" className="xe:sr-only">{tr("common.publishing")}</h2>
       <dl className={cn("xe:grid xe:grid-cols-2 xe:border-b xe:border-border", cells.length === 4 ? "xe:md:grid-cols-4" : cells.length === 3 ? "xe:md:grid-cols-3" : "")}>
         {cells.map((cell, i) => (
           <div
@@ -188,7 +192,7 @@ function Pipeline({ content, bySlug, hasDrafts, media, totals }: {
           const parts = c.drafts
             ? [{ n: live, ...STATE.live }, { n: s.changed, ...STATE.changed }, { n: s.drafts, ...STATE.draft }]
             : [{ n: s.total, ...STATE.live }];
-          const summary = c.drafts ? `${live} live, ${s.changed} live with changes, ${s.drafts} drafts` : plural(s.total, "document");
+          const summary = c.drafts ? tr("dashboard.liveLiveWithChangesDrafts", { live, changed: s.changed, drafts: s.drafts }) : plural(s.total, "document");
           return (
             <li key={s.slug} className="xe:grid xe:grid-cols-[minmax(0,1fr)_auto] xe:items-center xe:gap-x-4 xe:gap-y-2 xe:py-1.5 xe:md:grid-cols-[minmax(0,9rem)_minmax(0,1fr)_auto]">
               <Link href={adminRoutes.list(basePath, s.slug)} className="xe:truncate xe:text-sm xe:font-medium xe:hover:underline xe:underline-offset-4">{c.labels.plural}</Link>
@@ -197,7 +201,7 @@ function Pipeline({ content, bySlug, hasDrafts, media, totals }: {
                   <span key={p.label} title={`${p.label}: ${p.n}`} className={cn("xe:h-full", p.swatch)} style={{ width: `${(p.n / s.total) * 100}%` }} />
                 )) : null}
               </div>
-              <span className="xe:text-right xe:text-[13px] xe:tabular-nums xe:text-muted-foreground xe:md:w-24">{s.total ? plural(s.total, "doc") : "Empty"}</span>
+              <span className="xe:text-right xe:text-[13px] xe:tabular-nums xe:text-muted-foreground xe:md:w-24">{s.total ? plural(s.total, "doc") : tr("common.empty")}</span>
             </li>
           );
         })}
@@ -207,6 +211,8 @@ function Pipeline({ content, bySlug, hasDrafts, media, totals }: {
 }
 
 function DocRows({ docs, bySlug, action }: { docs: DashboardDoc[]; bySlug: Map<string, ClientCollection>; action?: string }) {
+  const { formatDate, timeAgo } = useAdminDates();
+  const tr = useTranslation();
   const { basePath } = useAdmin();
   return (
     <ul className="xe:border-t xe:border-rule">
@@ -219,7 +225,7 @@ function DocRows({ docs, bySlug, action }: { docs: DashboardDoc[]; bySlug: Map<s
               <span className="xe:min-w-0">
                 <span className="xe:flex xe:min-w-0 xe:items-center xe:gap-2"><span className="xe:truncate xe:text-sm xe:font-medium">{d.title}</span><DocPeers collection={d.collection} id={d.id} /></span>
                 <span className="xe:block xe:truncate xe:text-xs xe:text-muted-foreground">
-                  {c?.labels.singular ?? d.collection} · <time dateTime={d.updatedAt} title={formatDate(d.updatedAt)} suppressHydrationWarning>edited {timeAgo(d.updatedAt)}</time>
+                  {c?.labels.singular ?? d.collection} · <time dateTime={d.updatedAt} title={formatDate(d.updatedAt)} suppressHydrationWarning>{tr("dashboard.edited")} {timeAgo(d.updatedAt)}</time>
                 </span>
               </span>
               {showStatus ? <StatusBadge status={d.status} changed={d.changed} /> : <span />}
@@ -237,14 +243,15 @@ function DocRows({ docs, bySlug, action }: { docs: DashboardDoc[]; bySlug: Map<s
 }
 
 function MediaPanel({ data, bySlug, count, bytes }: { data: DashboardData; bySlug: Map<string, ClientCollection>; count: number; bytes: number }) {
+  const tr = useTranslation();
   const { basePath } = useAdmin();
   const first = [...bySlug.values()].find((c) => c.upload);
   const tiles = data.media.slice(0, 6);
   return (
     <Panel
-      title="Media"
+      title={tr("dashboard.media")}
       meta={`${plural(count, "file")} · ${formatBytes(bytes)}`}
-      action={first ? <Link href={adminRoutes.list(basePath, first.slug)} className="xe:shrink-0 xe:text-[13px] xe:font-medium xe:hover:underline xe:underline-offset-4">View all</Link> : null}
+      action={first ? <Link href={adminRoutes.list(basePath, first.slug)} className="xe:shrink-0 xe:text-[13px] xe:font-medium xe:hover:underline xe:underline-offset-4">{tr("dashboard.viewAll")}</Link> : null}
     >
       {tiles.length ? (
         <ul className="xe:grid xe:grid-cols-3 xe:gap-2 xe:px-5 xe:pb-5">
@@ -263,7 +270,7 @@ function MediaPanel({ data, bySlug, count, bytes }: { data: DashboardData; bySlu
           ))}
         </ul>
       ) : (
-        <EmptyRow>No images yet. Upload one to use it as a cover or inside an article.</EmptyRow>
+        <EmptyRow>{tr("dashboard.noImagesYetUploadOneToUseItAsACover")}</EmptyRow>
       )}
     </Panel>
   );
@@ -289,6 +296,7 @@ function niceCeil(value: number): number {
  * Today's bar carries the hue; the rest are neutral.
  */
 function Activity({ days, edited, created }: { days: number; edited: string[]; created: string[] }) {
+  const tr = useTranslation();
   const [now, setNow] = useState<number | null>(null);
   const [active, setActive] = useState<number | null>(null);
   useEffect(() => setNow(Date.now()), []);
@@ -315,13 +323,13 @@ function Activity({ days, edited, created }: { days: number; edited: string[]; c
   const shown = active !== null && series ? series[active]! : null;
 
   return (
-    <Panel title="Activity" meta={`Last ${days} days`}>
+    <Panel title={tr("dashboard.activity")} meta={tr("dashboard.lastDays", { days })}>
       <div className="xe:flex xe:flex-1 xe:flex-col xe:px-5 xe:pb-4">
         <p className="xe:text-[13px] xe:text-muted-foreground" aria-live="polite">
           {shown ? (
-            <><span className="xe:font-medium xe:text-foreground">{fmtDay(shown.date)}</span> · {shown.edited} edited · {shown.created} new</>
+            <><span className="xe:font-medium xe:text-foreground">{fmtDay(shown.date)}</span> · {shown.edited} {tr("dashboard.edited3")} {shown.created} {tr("dashboard.new")}</>
           ) : series ? (
-            <><span className="xe:tabular-nums xe:text-foreground">{totalEdited}</span> edited · <span className="xe:tabular-nums xe:text-foreground">{totalCreated}</span> new, by day of last edit</>
+            <><span className="xe:tabular-nums xe:text-foreground">{totalEdited}</span> {tr("dashboard.edited3")} <span className="xe:tabular-nums xe:text-foreground">{totalCreated}</span> {tr("dashboard.newByDayOfLastEdit")}</>
           ) : " "}
         </p>
         <div className="xe:relative xe:mt-4 xe:min-h-36 xe:flex-1 xe:pl-6">
@@ -338,7 +346,7 @@ function Activity({ days, edited, created }: { days: number; edited: string[]; c
                 <div
                   key={b?.key ?? i}
                   tabIndex={b ? 0 : -1}
-                  aria-label={b ? `${fmtDay(b.date)}: ${plural(b.edited, "document")} edited, ${b.created} new` : undefined}
+                  aria-label={b ? tr("dashboard.editedNew", { value: fmtDay(b.date), value2: plural(b.edited, "document"), created: b.created }) : undefined}
                   onMouseEnter={() => setActive(i)}
                   onFocus={() => setActive(i)}
                   onBlur={() => setActive(null)}
@@ -356,12 +364,12 @@ function Activity({ days, edited, created }: { days: number; edited: string[]; c
         <div aria-hidden className="xe:mt-2 xe:flex xe:justify-between xe:pl-6 xe:text-[11px] xe:text-muted-foreground" suppressHydrationWarning>
           <span>{series ? fmtDay(series[0]!.date) : " "}</span>
           <span>{series ? fmtDay(series[Math.floor(days / 2)]!.date) : ""}</span>
-          <span>Today</span>
+          <span>{tr("dashboard.today")}</span>
         </div>
         {series ? (
           <div className="xe:sr-only"><table>
-            <caption>Documents edited and created per day, last {days} days</caption>
-            <thead><tr><th scope="col">Day</th><th scope="col">Edited</th><th scope="col">New</th></tr></thead>
+            <caption>{tr("dashboard.documentsEditedAndCreatedPerDayLast")} {days} {tr("dashboard.days")}</caption>
+            <thead><tr><th scope="col">{tr("dashboard.day")}</th><th scope="col">{tr("dashboard.edited2")}</th><th scope="col">{tr("dashboard.new2")}</th></tr></thead>
             <tbody>{series.map((b) => <tr key={b.key}><th scope="row">{fmtDay(b.date)}</th><td className="xe:text-right xe:tabular-nums">{b.edited}</td><td className="xe:text-right xe:tabular-nums">{b.created}</td></tr>)}</tbody>
           </table></div>
         ) : null}

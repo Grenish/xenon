@@ -1,9 +1,11 @@
+import { english, type Translate } from "../admin/messages";
 /**
  * Pure, framework-independent state & validation logic for the multi-file upload queue (#25).
  * Kept free of React/DOM imports so it is directly unit-testable in `bun:test`.
  */
 import type { ClientCollection, ClientField } from "../shared/client-config";
 import { documentSummaryTitle, type AdminDoc, type DocSummary } from "../shared/services";
+import { translationValue, withTranslation } from "./locale-values";
 import { initialData, validateFields } from "./model";
 
 const ACTIVE_EXTENSIONS = new Set(["html", "htm", "xhtml", "svg", "svgz", "xml", "js", "mjs", "cjs"]);
@@ -74,8 +76,9 @@ export function prefillUploadData(collection: ClientCollection, filename: string
     byName.get("title") ??
     collection.fields.find((f) => f.required && isEditableText(f));
 
-  if (isEditableText(target) && isEmptyValue(data[target.name])) {
-    data[target.name] = target.maxLength ? label.slice(0, target.maxLength) : label;
+  if (isEditableText(target) && isEmptyValue(translationValue(target, data[target.name]))) {
+    const title = target.maxLength ? label.slice(0, target.maxLength) : label;
+    data[target.name] = withTranslation(target, data[target.name], title);
   }
   return data;
 }
@@ -106,24 +109,25 @@ export function validateQueuedFile(
   file: QueuedFileLike,
   collection: ClientCollection,
   options: { imagesOnly?: boolean } = {},
+  t: Translate = english,
 ): string | null {
   const ext = fileExt(file.name);
   const rawMime = (file.type ?? "").split(";")[0]?.trim().toLowerCase() ?? "";
   const effectiveMime = rawMime || (ext ? EXT_TO_MIME[ext] ?? "" : "");
 
   if (ACTIVE_EXTENSIONS.has(ext) || ACTIVE_MIMES.has(rawMime)) {
-    return `File type "${rawMime || `.${ext}`}" is not allowed.`;
+    return t("field.fileType", { type: rawMime || "." + ext });
   }
   if (options.imagesOnly && !effectiveMime.startsWith("image/")) {
-    return "Only image files can be uploaded here.";
+    return t("field.imagesOnly");
   }
   if (collection.upload) {
     const { mimeTypes, maxFileSize } = collection.upload;
     if (mimeTypes?.length && (!effectiveMime || !mimeMatches(effectiveMime, mimeTypes))) {
-      return `File type "${effectiveMime || "unknown"}" is not allowed (accepted: ${mimeTypes.join(", ")}).`;
+      return t("field.acceptedTypes", { type: effectiveMime || t("field.unknownType"), accepted: mimeTypes.join(", ") });
     }
     if (maxFileSize !== null && file.size > maxFileSize) {
-      return `File exceeds the ${formatBytes(maxFileSize)} upload limit.`;
+      return t("field.fileSize", { limit: formatBytes(maxFileSize) });
     }
   }
   return null;
@@ -133,8 +137,9 @@ export function validateQueuedFile(
 export function missingRequiredFields(
   collection: ClientCollection,
   data: Record<string, unknown>,
+  t: Translate = english,
 ): Record<string, string> {
-  return validateFields(collection.fields, data, false);
+  return validateFields(collection.fields, data, false, undefined, t);
 }
 
 /** Converts an uploaded `AdminDoc` into a rich `DocSummary` (including dimensions, alt, blur, and focal point). */

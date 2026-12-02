@@ -4,7 +4,6 @@
  */
 import type { DatabaseAdapter, DocumentRecord, VersionKind, VersionRecord } from "../adapters/types";
 import { versionsMax } from "../core/collection";
-import { pruneToFields } from "../core/defaults";
 import { XenonError } from "../core/errors";
 import type { AnyCollection, XenonConfig, XenonUser } from "../core/types";
 import type { CallContext, DocumentVersion, XenonInstance } from "./types";
@@ -57,7 +56,8 @@ export interface VersionRuntime {
   requireCollection(slug: string): AnyCollection;
   /** Throws when denied; with `target`, a row-level rule must match that document (else `NOT_FOUND`). */
   checkAccess(collection: AnyCollection, op: "read" | "update", ctx: CallContext, draft?: boolean, target?: { id: string }): Promise<unknown>;
-  toDoc(collection: AnyCollection, record: DocumentRecord, draft: boolean): AnyDoc;
+  versionData(collection: AnyCollection, data: AnyDoc): AnyDoc;
+  toDoc(collection: AnyCollection, record: DocumentRecord, draft: boolean, ctx: CallContext): AnyDoc;
   /** Collection/field `afterRead` hooks for a document read on behalf of `ctx`. */
   afterRead(collection: AnyCollection, doc: AnyDoc, ctx: CallContext): Promise<AnyDoc>;
   draftsEnabled(collection: AnyCollection): boolean;
@@ -97,7 +97,7 @@ export function createVersionMethods(
       createdAt: owner.createdAt,
       updatedAt: version.createdAt,
     };
-    const doc = await rt.afterRead(collection, rt.toDoc(collection, record, true), ctx);
+    const doc = await rt.afterRead(collection, rt.toDoc(collection, record, true, ctx), ctx);
     return {
       id: version.id,
       documentId: version.documentId,
@@ -147,7 +147,7 @@ export function createVersionMethods(
       if (!version) throw new XenonError("NOT_FOUND", `Version "${o.id}" not found in "${collection.slug}".`);
       // Every field is set explicitly: ones the version didn't have become empty instead of keeping
       // today's value, so the result matches the version. The slug is left as it is.
-      const stored = pruneToFields(collection.fields, version.data);
+      const stored = rt.versionData(collection, version.data);
       const data: AnyDoc = {};
       for (const key of Object.keys(collection.fields)) data[key] = Object.hasOwn(stored, key) ? stored[key] : null;
       return (await rt.update({

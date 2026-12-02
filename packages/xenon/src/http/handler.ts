@@ -34,7 +34,7 @@ import {
 } from "./cache";
 import { handleCronRoute, handleEditorialRoute, isEditorialRoute, parsePermanentParam, parseTrashParam } from "./editorial";
 import { handleAuditRoutes, handleWebhookRoutes } from "./platform";
-import { parseDraft, parseQuery, parseReadQuery } from "./query";
+import { parseDraft, parseLocaleOptions, parseQuery, parseReadQuery } from "./query";
 import { generateOpenApiSpec } from "../openapi";
 
 export interface CreateHandlerOptions<Cfg extends XenonConfig = XenonConfig> {
@@ -603,8 +603,8 @@ export async function handleApiSegments(
       if (!isRead && user && !/^Bearer\s+.+$/i.test(request.headers.get("authorization") ?? "")) {
         requireTrustedOrigin(request, config);
       }
-      const shared = { slug: globalSlug!, user, overrideAccess: false, [CALL_SOURCE]: "api" as const };
       const params = new URL(request.url).searchParams;
+      const shared = { ...parseLocaleOptions(params), slug: globalSlug!, user, overrideAccess: false, [CALL_SOURCE]: "api" as const };
       switch (request.method) {
         case "GET":
         case "HEAD": {
@@ -680,8 +680,8 @@ export async function handleApiSegments(
     if (!isRead && user && !/^Bearer\s+.+$/i.test(request.headers.get("authorization") ?? "")) {
       requireTrustedOrigin(request, config);
     }
-    const shared = { collection: slug!, user, overrideAccess: false, [CALL_SOURCE]: "api" as const };
     const params = new URL(request.url).searchParams;
+    const shared = { ...parseLocaleOptions(params), collection: slug!, user, overrideAccess: false, [CALL_SOURCE]: "api" as const };
     const maxFileSize = typeof collection.upload === "object" ? collection.upload.maxFileSize : undefined;
     switch (request.method) {
       case "GET":

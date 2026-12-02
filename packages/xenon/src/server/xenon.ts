@@ -3,7 +3,10 @@ import { matchesOperators, matchesWhere } from "../adapters/match";
 import type { DatabaseAdapter, DocumentRecord, StorageAdapter, Where, WhereOperators } from "../adapters/types";
 import { SlugConflictError, UniqueConflictError, UpdateConflictError } from "../adapters/types";
 import { createXenonAuth, resolveSecret, resolveUser } from "../auth";
-import { mergeUpdate, pruneToFields, withReadDefaults } from "../core/defaults";
+import { pruneToFields } from "../core/defaults";
+import { localeChain, localesOf, localePatch, mergeLocalePatch, projectLocales, storageContainer, storageFields, type LocaleOptions } from "../core/localization";
+import { localeBoundary, localeQuery } from "../adapters/locale-query";
+import { readFields, storedFields } from "./localized-data";
 import { slugify } from "../core/slug";
 
 export { slugify };
@@ -58,6 +61,7 @@ type Op = "read" | "create" | "update" | "delete";
 type AccessTarget = { id: string; record?: DocumentRecord | null } | { data: unknown };
 
 /** Internal call option: how many hook-initiated Local API calls deep this call is. */
+const RAW_INPUT = Symbol("xenon.rawTranslationInput");
 const HOOK_DEPTH = Symbol("xenon.hookDepth");
 type HookCall = CallContext & { [HOOK_DEPTH]?: number };
 
@@ -83,7 +87,7 @@ const SCOPED_METHODS = [
 ] as const;
 
 /** Per-call hook state: one shared `context`, and a lazily built hook-facing `xenon`. */
-interface OpScope {
+interface OpScope extends LocaleOptions {
   user: XenonUser | null;
   /** Access rules apply (`overrideAccess: false`): field-level read access strips returned docs. */
   enforce: boolean;
@@ -188,6 +192,7 @@ export function createXenon<Cfg extends XenonConfig>(
   config: Cfg,
   options: CreateXenonInternalOptions = {},
 ): XenonInstance<Cfg> {
+  const loc = localesOf(config.localization);
   const collections = new Map<string, AnyCollection>(config.collections.map((c) => [c.slug, c]));
   const globals = new Map<string, AnyGlobal>((config.globals ?? []).map((g) => [g.slug, g]));
   let initPromise: Promise<void> | null = null;
@@ -249,6 +254,7 @@ export function createXenon<Cfg extends XenonConfig>(
     draft = false,
     target?: AccessTarget,
   ): Promise<Where | null> {
+    localeChain(loc, ctx);
     if (ctx.overrideAccess !== false) return null;
     const user = ctx.user ?? null;
     const fn = collection.access?.[op];
@@ -258,7 +264,7 @@ export function createXenon<Cfg extends XenonConfig>(
       args.id = target.id;
       if (fn) {
         record = target.record !== undefined ? target.record : await requireDb().findById(collection.slug, target.id);
-        if (record) args.doc = toDoc(collection, record, true);
+        if (record) args.doc = toDoc(collection, record, true, ctx);
       }
     } else if (target && "data" in target && isRecord(target.data)) {
       args.data = target.data;
@@ -270,7 +276,8 @@ export function createXenon<Cfg extends XenonConfig>(
     const { docs } = await requireDb().find({
       collection: collection.slug,
       source: op === "read" && !draft ? "published" : "draft",
-      where: andWhere({ id: { equals: target.id } }, withFieldDefaults(collection, result)),
+      where: andWhere({ id: { equals: target.id } }, withFieldDefaults(collection, result, ctx)),
+      localization: localeQuery(collection.fields, loc, ctx),
       limit: 1,
       trash: "include",
     });
@@ -279,7 +286,7 @@ export function createXenon<Cfg extends XenonConfig>(
   }
 
   /** A create's `Where` access result must match the data being stored. */
-  function assertCreateMatches(collection: AnyCollection, filter: Where | null, data: AnyDoc, user: XenonUser | null) {
+  function assertCreateMatches(collection: AnyCollection, filter: Where | null, data: AnyDoc, ctx: CallContext) {
     if (!filter) return;
     const now = new Date();
     const record: DocumentRecord = {
@@ -287,13 +294,13 @@ export function createXenon<Cfg extends XenonConfig>(
       collection: collection.slug,
       slug: null,
       status: "draft",
-      data: withReadDefaults(collection.fields, data),
+      data: readFields(collection.fields, data, loc, { ...ctx, locale: ctx.locale === "all" ? undefined : ctx.locale }),
       draftData: null,
       createdAt: now,
       updatedAt: now,
     };
     if (!matchesWhere(record, filter, "published")) {
-      throw user
+      throw ctx.user
         ? new XenonError("FORBIDDEN", `You are not allowed to create this document in "${collection.slug}".`)
         : new XenonError("UNAUTHORIZED", "Authentication required.");
     }
@@ -301,15 +308,19 @@ export function createXenon<Cfg extends XenonConfig>(
 
   /** Submitted data without fields the user may not set on create (field-level access). */
   async function createInput(collection: AnyCollection, ctx: CallContext, input: unknown): Promise<unknown> {
-    if (ctx.overrideAccess !== false || !isRecord(input) || !hasFieldAccess(collection.fields)) return input;
+    if (!isRecord(input)) return input;
+    const encoded = localePatch(collection.fields, input, {}, loc, (ctx as { [RAW_INPUT]?: boolean })[RAW_INPUT] ? { locale: "all" } : ctx);
+    collection = storageContainer(collection, loc);
+    if (ctx.overrideAccess !== false || !hasFieldAccess(collection.fields)) return encoded;
     const denied = await deniedFields(collection.fields, "create", { user: ctx.user ?? null, data: input });
-    return withoutDenied(collection.fields, input, denied);
+    return withoutDenied(collection.fields, encoded, denied);
   }
 
   /** The merged update with fields the user may not update put back to their stored values. */
   async function updateInput(collection: AnyCollection, ctx: CallContext, merged: AnyDoc, stored: AnyDoc, existing: DocumentRecord, patch: AnyDoc): Promise<AnyDoc> {
     if (ctx.overrideAccess !== false || !hasFieldAccess(collection.fields)) return merged;
-    const doc = toDoc(collection, existing, true);
+    const doc = toDoc(collection, existing, true, ctx);
+    collection = storageContainer(collection, loc);
     const user = ctx.user ?? null;
     const [denied, unreadable] = await Promise.all([
       deniedFields(collection.fields, "update", { user, id: existing.id, doc, data: patch }),
@@ -321,6 +332,7 @@ export function createXenon<Cfg extends XenonConfig>(
   /** Removes fields the user can't read from a returned document (field-level access). */
   async function stripUnreadable(collection: { fields: AnyCollection["fields"] }, doc: AnyDoc, scope: OpScope): Promise<AnyDoc> {
     if (!scope.enforce || !hasFieldAccess(collection.fields)) return doc;
+    if (scope.locale === "all") collection = storageContainer(collection, loc);
     const denied = await deniedFields(collection.fields, "read", {
       user: scope.user,
       id: typeof doc.id === "string" ? doc.id : undefined,
@@ -348,6 +360,7 @@ export function createXenon<Cfg extends XenonConfig>(
   }
 
   function scopeOf(o: CallContext): OpScope {
+    localeChain(loc, o);
     const depth = (o as HookCall)[HOOK_DEPTH] ?? 0;
     if (depth > MAX_HOOK_DEPTH) {
       throw new Error(
@@ -359,6 +372,8 @@ export function createXenon<Cfg extends XenonConfig>(
     return {
       user: o.user ?? null,
       enforce: o.overrideAccess === false,
+      locale: o.locale,
+      fallbackLocale: o.fallbackLocale,
       context,
       depth,
       get xenon() {
@@ -369,14 +384,14 @@ export function createXenon<Cfg extends XenonConfig>(
   }
 
   function hookBase(collection: AnyCollection, scope: OpScope): HookBaseArgs {
-    return { collection, user: scope.user, context: scope.context, xenon: scope.xenon };
+    return { collection, user: scope.user, context: scope.context, xenon: scope.xenon, locale: scope.locale ?? loc?.defaultLocale, fallbackLocale: scope.fallbackLocale };
   }
 
   /** Field `afterRead` then collection `afterRead`, then field-level read access. */
   async function afterRead(collection: AnyCollection, doc: AnyDoc, draft: boolean, scope: OpScope): Promise<AnyDoc> {
     if (!hasHooks(collection, "afterRead")) return stripUnreadable(collection, doc, scope);
     const base = hookBase(collection, scope);
-    await runFieldHooks("afterRead", collection.fields, { base, data: doc, draft, originalDoc: null });
+    await runFieldHooks("afterRead", scope.locale === "all" ? storageFields(collection.fields, loc) : collection.fields, { base, data: doc, draft, originalDoc: null });
     return stripUnreadable(collection, await runChainHooks(collection, "afterRead", "doc", doc, { ...base, draft }), scope);
   }
 
@@ -389,21 +404,22 @@ export function createXenon<Cfg extends XenonConfig>(
     scope: OpScope,
     p: { operation: HookOperation; draft: boolean; input: unknown; originalDoc: AnyDoc | null; mode: ValidationMode },
   ): Promise<AnyDoc> {
+    const storage = storageContainer(collection, loc);
     let input = p.input;
     const run = { operation: p.operation, draft: p.draft, originalDoc: p.originalDoc };
     if (hasHooks(collection, "beforeValidate") && isRecord(input)) {
       const base = hookBase(collection, scope);
       let data = cloneInput(input) as AnyDoc;
-      await runFieldHooks("beforeValidate", collection.fields, { base, data, ...run });
+      await runFieldHooks("beforeValidate", storage.fields, { base, data, ...run });
       data = await runChainHooks(collection, "beforeValidate", "data", data, { ...base, ...run });
       input = data;
     }
-    let data = validate(collection, input, p.mode);
+    let data = validate(storage, input, p.mode);
     if (hasHooks(collection, "beforeChange")) {
       const base = hookBase(collection, scope);
-      await runFieldHooks("beforeChange", collection.fields, { base, data, ...run });
+      await runFieldHooks("beforeChange", storage.fields, { base, data, ...run });
       data = await runChainHooks(collection, "beforeChange", "data", data, { ...base, ...run });
-      data = pruneToFields(collection.fields, data);
+      data = pruneToFields(storage.fields, data);
     }
     return data;
   }
@@ -415,26 +431,28 @@ export function createXenon<Cfg extends XenonConfig>(
     record: DocumentRecord,
     p: { operation: HookOperation | "unpublish" | "restore"; draft: boolean; previousDoc: AnyDoc | null },
   ): Promise<AnyDoc> {
-    const doc = toDoc(collection, record, p.draft);
+    let doc = toDoc(collection, record, p.draft, scope);
     if (hasHooks(collection, "afterChange")) {
       const base = hookBase(collection, scope);
       const run = { operation: p.operation, draft: p.draft };
-      await runFieldHooks("afterChange", collection.fields, { base, data: doc, originalDoc: p.previousDoc, ...run });
-      await runEffectHooks(collection, "afterChange", { ...base, ...run, doc, previousDoc: p.previousDoc });
+      const full = loc ? toDoc(collection, record, p.draft, { locale: "all" }) : doc;
+      await runFieldHooks("afterChange", storageFields(collection.fields, loc), { base, data: full, originalDoc: p.previousDoc, ...run });
+      await runEffectHooks(collection, "afterChange", { ...base, ...run, doc: full, previousDoc: p.previousDoc });
+      doc = projectLocales(collection.fields, full, loc, scope);
     }
-    await resolveRichText(collection, [doc], p.draft);
+    await resolveRichText(collection, [doc], p.draft, scope);
     return afterRead(collection, doc, p.draft, scope);
   }
 
   /** Working-copy view of `record` for hooks, built only when some write hook will use it. */
   function originalDocFor(collection: AnyCollection, record: DocumentRecord): AnyDoc | null {
     const used = hasHooks(collection, "beforeValidate") || hasHooks(collection, "beforeChange") || hasHooks(collection, "afterChange");
-    return used ? toDoc(collection, record, true) : null;
+    return used ? toDoc(collection, record, true, { locale: "all" }) : null;
   }
 
-  function toDoc(collection: AnyCollection, record: DocumentRecord, draft: boolean): AnyDoc {
+  function toDoc(collection: AnyCollection, record: DocumentRecord, draft: boolean, ctx: LocaleOptions = {}): AnyDoc {
     const source = draft ? (record.draftData ?? record.data) : record.data;
-    const fields = withReadDefaults(collection.fields, source);
+    const fields = readFields(collection.fields, source, loc, ctx);
     const pending = draft && record.draftData ? slugMetaOf(record.draftData).pending : undefined;
     const doc: AnyDoc = {
       id: record.id,
@@ -468,7 +486,8 @@ export function createXenon<Cfg extends XenonConfig>(
 
   async function uniqueSlug(collection: AnyCollection, data: AnyDoc, selfId?: string): Promise<string | null> {
     if (!collection.slugFrom) return null;
-    const value = data[collection.slugFrom];
+    const raw = data[collection.slugFrom];
+    const value = loc && collection.fields[collection.slugFrom]?.localized && isRecord(raw) ? raw[loc.defaultLocale] : raw;
     const base = typeof value === "string" ? slugify(value) : "";
     if (!base) return null;
     // One query for every `base` / `base-N` slug in the collection (`contains` over-matches; filtered below).
@@ -525,19 +544,20 @@ export function createXenon<Cfg extends XenonConfig>(
    * `toDoc`). Rewrites filters on those fields so `where` agrees with what reads return: a missing
    * value matches exactly when the default itself satisfies the operators.
    */
-  function withFieldDefaults(collection: AnyCollection, where: Where | undefined): Where | undefined {
+  function withFieldDefaults(collection: AnyCollection, where: Where | undefined, ctx: LocaleOptions = {}): Where | undefined {
     if (!where) return where;
     const fields = fieldsOf(collection);
     const out: Where = {};
     const rewritten: Where[] = [];
+    const query = localeQuery(collection.fields, loc, ctx);
     for (const [key, value] of Object.entries(where)) {
       if (value === undefined) continue;
       if (key === "and" || key === "or") {
-        out[key] = (value as Where[]).map((part) => withFieldDefaults(collection, part) ?? {});
+        out[key] = (value as Where[]).map((part) => withFieldDefaults(collection, part, ctx) ?? {});
         continue;
       }
       const field = resolveFieldAtPath(fields, key);
-      if (field?.defaultValue === undefined || field.defaultValue === null) {
+      if (field?.defaultValue === undefined || field.defaultValue === null || (query && localeBoundary(key, query) && !query.chain.includes(query.defaultLocale))) {
         out[key] = value;
         continue;
       }
@@ -626,7 +646,7 @@ export function createXenon<Cfg extends XenonConfig>(
     opts: { isPurge?: boolean; source?: CmsWriteEvent["source"] } = {},
   ): Promise<AnyDoc> {
     const db = requireDb();
-    const doc = toDoc(collection, existing, true);
+    const doc = toDoc(collection, existing, true, scope);
     const leaving = !existing.deletedAt;
     const hookArgs = { ...hookBase(collection, scope), id: existing.id, doc, permanent };
     if (leaving && hasHooks(collection, "beforeDelete")) await runEffectHooks(collection, "beforeDelete", hookArgs);
@@ -677,19 +697,21 @@ export function createXenon<Cfg extends XenonConfig>(
     if (pop) {
       for (const target of pop.targets) {
         const filter = await checkAccess(target, "read", o, draft);
-        if (filter) filters.set(target.slug, withFieldDefaults(target, filter)!);
+        if (filter) filters.set(target.slug, withFieldDefaults(target, filter, o)!);
       }
     }
     return { select, populate: pop?.spec, filters };
   }
 
   /** Refreshes library images and internal links in rich text (#24); see `resolveRichTextRefs`. */
-  function resolveRichText(container: { fields: AnyCollection["fields"] }, docs: AnyDoc[], draft: boolean): Promise<void> {
+  function resolveRichText(container: { fields: AnyCollection["fields"] }, docs: AnyDoc[], draft: boolean, ctx: LocaleOptions = {}): Promise<void> {
+    const targetLocale = ctx.locale === "all" ? { ...ctx, locale: loc?.defaultLocale } : ctx;
     return resolveRichTextRefs(
-      { db: requireDb(), getCollection: (s) => collections.get(s), collections: [...collections.values()], toDoc },
+      { db: requireDb(), getCollection: (s) => collections.get(s), collections: [...collections.values()], toDoc: (c, r, d) => toDoc(c, r, d, targetLocale) },
       container,
       docs,
       draft,
+      ctx.locale === "all",
     );
   }
 
@@ -705,19 +727,21 @@ export function createXenon<Cfg extends XenonConfig>(
         collection,
         docs,
         spec: modifiers.populate,
+        rawLocales: scope.locale === "all",
         draft,
         filters: modifiers.filters,
         db: requireDb(),
         getCollection: (s) => collections.get(s),
-        toDoc,
+        localization: c => localeQuery(c.fields, loc, scope),
+        toDoc: (c, r, d) => toDoc(c, r, d, scope),
         afterRead: (c, doc) => afterRead(c, doc, draft, scope),
       });
     }
-    await resolveRichText(collection, docs, draft);
+    await resolveRichText(collection, docs, draft, scope);
     const read = hasHooks(collection, "afterRead") || (scope.enforce && hasFieldAccess(collection.fields))
       ? await Promise.all(docs.map((d) => afterRead(collection, d, draft, scope)))
       : docs;
-    return modifiers.select ? read.map((d) => applySelect(d, modifiers.select!, modifiers.populate, true)) : read;
+    return modifiers.select ? read.map((d) => applySelect(d, modifiers.select!, modifiers.populate, true, scope.locale === "all" ? collection.fields : undefined)) : read;
   }
 
   async function notifyGlobal(
@@ -759,7 +783,7 @@ export function createXenon<Cfg extends XenonConfig>(
     getCollection: (slug) => collections.get(slug),
     checkCollectionReadAccess: async (collection, ctx, draft) => {
       const filter = await checkAccess(collection, "read", ctx, draft);
-      return filter ? (withFieldDefaults(collection, filter) ?? null) : null;
+      return filter ? (withFieldDefaults(collection, filter, ctx) ?? null) : null;
     },
     toCollectionDoc: toDoc,
     notifyGlobal,
@@ -773,6 +797,7 @@ export function createXenon<Cfg extends XenonConfig>(
     requireCollection,
     checkAccess,
     toDoc,
+    versionData: (c, data) => storedFields(c.fields, data, loc),
     afterRead: (collection, doc, ctx) => afterRead(collection, doc, true, scopeOf(ctx)),
     draftsEnabled,
     update: (o) => api.update(o as never) as Promise<AnyDoc>,
@@ -822,7 +847,8 @@ export function createXenon<Cfg extends XenonConfig>(
         collection: collection.slug,
         source: draft ? "draft" : "published",
         ...(o.trash === true ? { trash: "only" as const } : {}),
-        where: withFieldDefaults(collection, andWhere(o.where, filter)),
+        where: withFieldDefaults(collection, andWhere(o.where, filter), o),
+        localization: localeQuery(collection.fields, loc, o),
         search: o.search,
         sort: o.sort,
         limit: o.limit,
@@ -830,7 +856,7 @@ export function createXenon<Cfg extends XenonConfig>(
       });
       const docs = await finalizeDocs(
         collection,
-        result.docs.map((r) => toDoc(collection, r, draft)),
+        result.docs.map((r) => toDoc(collection, r, draft, o)),
         draft,
         modifiers,
         scope,
@@ -854,12 +880,14 @@ export function createXenon<Cfg extends XenonConfig>(
       }
       const modifiers = await prepareReadModifiers(collection, o, draft);
       if (!record) return null;
-      const [doc] = await finalizeDocs(collection, [toDoc(collection, record, draft)], draft, modifiers, scope);
+      const [doc] = await finalizeDocs(collection, [toDoc(collection, record, draft, o)], draft, modifiers, scope);
       return (doc ?? null) as never;
     },
 
     async findBySlug(o) {
       const { docs } = await api.find({
+        locale: o.locale,
+        fallbackLocale: o.fallbackLocale,
         collection: o.collection,
         where: { slug: { equals: o.slug } },
         limit: 1,
@@ -890,7 +918,7 @@ export function createXenon<Cfg extends XenonConfig>(
         originalDoc: null,
         mode: asDraft ? "draft" : "create",
       });
-      assertCreateMatches(collection, createFilter, data, scope.user);
+      assertCreateMatches(collection, createFilter, data, o);
 
       let stored: (PreparedUpload & { url: string }) | null = null;
       if (isUpload(collection)) {
@@ -916,7 +944,7 @@ export function createXenon<Cfg extends XenonConfig>(
           status: asDraft ? "draft" : "published",
           data: asDraft ? {} : data,
           draftData: asDraft ? data : null,
-          ...createSearchInput(collection, data, slug, asDraft),
+          ...createSearchInput(storageContainer(collection, loc), data, slug, asDraft),
         }), slug).catch(conflict);
       } catch (err) {
         if (stored) await requireStorage().delete(stored.key).catch(() => {});
@@ -963,8 +991,8 @@ export function createXenon<Cfg extends XenonConfig>(
         : { overrides: {}, fieldData: o.data };
       // Validate the merged document so required-field rules see the whole picture. Groups merge
       // recursively; stored data is first trimmed to the current schema (fields may have been removed).
-      const storedData = pruneToFields(collection.fields, working);
-      const merged = await updateInput(collection, o, mergeUpdate(collection.fields, storedData, updateFieldData as AnyDoc), storedData, existing, updateFieldData as AnyDoc);
+      const storedData = storedFields(collection.fields, working, loc);
+      const merged = await updateInput(collection, o, mergeLocalePatch(collection.fields, storedData, updateFieldData as AnyDoc, loc, (o as { [RESTORE_VERSION]?: boolean })[RESTORE_VERSION] ? { locale: "all" } : o), storedData, existing, updateFieldData as AnyDoc);
       const originalDoc = originalDocFor(collection, existing);
       const data = await prepareWrite(collection, scope, {
         operation: "update",
@@ -1033,9 +1061,9 @@ export function createXenon<Cfg extends XenonConfig>(
           collection.slug,
           existing.id,
           asDraft
-            ? { slug, draftData: data, ...updateSearchInput(collection, data, slug, true) }
-            : { slug, data, draftData: null, status: "published", ...clearedOnPublish(existing), ...updateSearchInput(collection, data, slug, false) },
-          ifUpdatedAt ? { ifUpdatedAt } : undefined,
+            ? { slug, draftData: data, ...updateSearchInput(storageContainer(collection, loc), data, slug, true) }
+            : { slug, data, draftData: null, status: "published", ...clearedOnPublish(existing), ...updateSearchInput(storageContainer(collection, loc), data, slug, false) },
+          ifUpdatedAt || loc ? { ifUpdatedAt: ifUpdatedAt ?? existing.updatedAt } : undefined,
         ), slug).catch(conflict);
         if (!written) throw new XenonError("NOT_FOUND", `Document "${o.id}" not found in "${collection.slug}".`);
         record = written;
@@ -1089,8 +1117,8 @@ export function createXenon<Cfg extends XenonConfig>(
         status: "draft",
         draftData: existing.draftData ?? existing.data,
         ...(existing.unpublishAt ? { unpublishAt: null } : {}),
-        draftSearchText: searchTextFor(collection, existing.draftData ?? existing.data, existing.slug),
-      });
+        draftSearchText: searchTextFor(storageContainer(collection, loc), storedFields(collection.fields, existing.draftData ?? existing.data, loc), existing.slug),
+      }, loc ? { ifUpdatedAt: existing.updatedAt } : undefined).catch(conflict);
       if (!record) throw new XenonError("NOT_FOUND", `Document "${o.id}" not found in "${collection.slug}".`);
       await notify(collection.slug, record.id, "unpublish");
       await emitEvent({
@@ -1169,10 +1197,10 @@ export function createXenon<Cfg extends XenonConfig>(
       const collection = requireCollection(o.collection);
       if (isUpload(collection)) throw new XenonError("BAD_REQUEST", `Documents of "${collection.slug}" can't be duplicated (they hold a file).`);
       const source = await accessRecord(collection, "read", o, o.id, true);
-      const copy = withoutUniqueValues(fieldsOf(collection), pruneToFields(collection.fields, source.draftData ?? source.data));
-      const data = isRecord(o.data) ? mergeUpdate(collection.fields, copy, o.data as AnyDoc) : copy;
+      const copy = withoutUniqueValues(fieldsOf(collection), storedFields(collection.fields, source.draftData ?? source.data, loc));
+      const data = isRecord(o.data) ? mergeLocalePatch(collection.fields, copy, o.data as AnyDoc, loc, o) : copy;
       const { id: _id, data: _data, ...ctx } = o;
-      return (await api.create({ ...ctx, collection: collection.slug, data: data as never, draft: draftsEnabled(collection) })) as never;
+      return (await api.create({ ...ctx, [RAW_INPUT]: true, collection: collection.slug, data, draft: draftsEnabled(collection) } as never)) as never;
     },
 
     getCollection: (slug) => collections.get(slug),
@@ -1337,7 +1365,7 @@ export function createXenon<Cfg extends XenonConfig>(
             originalDoc: null,
             mode: "create",
           });
-          assertCreateMatches(collection, uploadFilter, data, scope.user);
+          assertCreateMatches(collection, uploadFilter, data, o);
           Object.assign(data, verified.meta, mediaMeta, { url: verified.url, [FILE_KEY]: { key: verified.key } });
           const nextSlug = () => uniqueSlug(collection, data);
           const slug = await nextSlug();
@@ -1350,7 +1378,7 @@ export function createXenon<Cfg extends XenonConfig>(
               status: "published",
               data,
               draftData: null,
-              ...createSearchInput(collection, data, s, false),
+              ...createSearchInput(storageContainer(collection, loc), data, s, false),
             }),
             slug,
           ).catch(conflict);
@@ -1363,8 +1391,8 @@ export function createXenon<Cfg extends XenonConfig>(
               { path: [], message: "Expected an object" },
             ]);
           }
-          const storedData = pruneToFields(collection.fields, existing.draftData ?? existing.data);
-          const merged = await updateInput(collection, o, mergeUpdate(collection.fields, storedData, completeFieldData as AnyDoc), storedData, existing, completeFieldData as AnyDoc);
+          const storedData = storedFields(collection.fields, existing.draftData ?? existing.data, loc);
+          const merged = await updateInput(collection, o, mergeLocalePatch(collection.fields, storedData, completeFieldData as AnyDoc, loc, o), storedData, existing, completeFieldData as AnyDoc);
           previousDoc = originalDocFor(collection, existing);
           const data = await prepareWrite(collection, scope, {
             operation: "update",
@@ -1385,8 +1413,8 @@ export function createXenon<Cfg extends XenonConfig>(
             (s) => requireDb().update(
               collection.slug,
               existing.id,
-              { slug: s, data, draftData: null, status: "published", ...updateSearchInput(collection, data, s, false) },
-              ifUpdatedAt ? { ifUpdatedAt } : undefined,
+              { slug: s, data, draftData: null, status: "published", ...updateSearchInput(storageContainer(collection, loc), data, s, false) },
+              ifUpdatedAt || loc ? { ifUpdatedAt: ifUpdatedAt ?? existing.updatedAt } : undefined,
             ),
             slug,
           ).catch(conflict);

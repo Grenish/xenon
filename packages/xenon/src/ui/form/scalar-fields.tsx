@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslation } from "../admin/language";
 import { useEffect, useState } from "react";
 import { Input } from "../components/input";
 import { Textarea } from "../components/textarea";
@@ -38,7 +39,8 @@ export function DateField(props: FieldInputProps) {
 }
 
 export function EmailField(props: FieldInputProps) {
-  return <Input {...controlProps(props)} type="email" autoComplete="off" spellCheck={false} placeholder={props.field.admin.placeholder ?? "name@example.com"}
+  const tr = useTranslation();
+  return <Input {...controlProps(props)} type="email" autoComplete="off" spellCheck={false} placeholder={props.field.admin.placeholder ?? tr("scalarFields.nameExampleCom")}
     value={typeof props.value === "string" ? props.value : ""} onChange={(event) => props.onChange(emptyAsNull(event.target.value))} />;
 }
 
@@ -54,6 +56,7 @@ const stringify = (value: unknown) => (value === undefined || value === null ? "
  * half-typed edit never overwrites the stored value.
  */
 export function JsonField(props: FieldInputProps) {
+  const tr = useTranslation();
   const [text, setText] = useState(() => stringify(props.value));
   const [invalid, setInvalid] = useState(false);
   // Follow external changes (reset, a newer version loaded) unless they match what is typed.
@@ -75,6 +78,6 @@ export function JsonField(props: FieldInputProps) {
         if (!next.trim()) { setInvalid(false); props.onChange(null); return; }
         try { props.onChange(JSON.parse(next)); setInvalid(false); } catch { setInvalid(true); }
       }} />
-    {invalid ? <p className="xe:text-xs xe:text-destructive">Not valid JSON yet. The last valid value is kept.</p> : null}
+    {invalid ? <p className="xe:text-xs xe:text-destructive">{tr("scalarFields.notValidJsonYetTheLastValidValueIsKept")}</p> : null}
   </div>;
 }

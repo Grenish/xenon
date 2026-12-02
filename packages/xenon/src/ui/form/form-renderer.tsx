@@ -1,6 +1,9 @@
 "use client";
 
-import { useId } from "react";
+import { useAdminLanguage } from "../admin/language";
+import { FallbackHint } from "./locale-switcher";
+import { translationValue, withTranslation } from "./locale-values";
+import { createContext, useContext, useId } from "react";
 import { isConditionMet } from "../../core/condition";
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel, FieldLegend, FieldSet } from "../components/field";
 import { useFieldComponent } from "../shared/admin-extensions";
@@ -49,26 +52,33 @@ function Control(props: FieldInputProps) {
   }
 }
 
+const RequiredTranslation = createContext(true);
 const isContainer = (field: ClientField) => field.type === "group" || field.type === "array" || field.type === "blocks";
 
 export function FormRenderer({ fields, data, onChange, errors = {}, disabled, path }: FormRendererProps) {
   const prefix = useId();
+  const { locale } = useAdminLanguage();
+  const parentRequired = useContext(RequiredTranslation);
+  const siblings = Object.fromEntries(fields.map(f => [f.name, translationValue(f, data[f.name], locale)]));
   // `admin.condition` is evaluated against this object's data, so fields appear and disappear as you type.
-  return <FieldGroup>{fields.filter((field) => !field.admin.hidden && isConditionMet(field.admin.condition, data)).map((field) => {
-    const key = fieldPath(path, field.name);
+  return <FieldGroup>{fields.filter((field) => !field.admin.hidden && isConditionMet(field.admin.condition, siblings)).map((field) => {
+    const name = fieldPath(path, field.name);
+    const code = locale ?? field.defaultLocale;
+    const key = field.localized && code ? fieldPath(name, code) : name;
     const id = `xe-field-${prefix}-${field.name}`;
     const error = errors[key];
     const description = field.admin.description;
     const describedBy = [description ? `${id}-description` : "", error ? `${id}-error` : ""].filter(Boolean).join(" ") || undefined;
-    const required = field.required ? <span className="xe:text-muted-foreground" aria-hidden="true">*</span> : null;
-    const control = <Control field={field} id={id} value={data[field.name]} onChange={(value) => onChange(field.name, value)} disabled={disabled}
-      aria-invalid={!!error} aria-describedby={describedBy} path={key} errors={errors} />;
+    const requiredHere = parentRequired && (!field.localized || code === field.defaultLocale);
+    const required = field.required && requiredHere ? <span className="xe:text-muted-foreground" aria-hidden="true">*</span> : null;
+    const control = <><Control key={key} field={field} id={id} value={siblings[field.name]} onChange={(value) => onChange(field.name, withTranslation(field, data[field.name], value, code))} disabled={disabled}
+      aria-invalid={!!error} aria-describedby={describedBy} path={key} errors={errors} /><FallbackHint field={field} value={data[field.name]} /></>;
     if (isContainer(field)) {
       // Containers hold several controls, so they are a labelled fieldset rather than a label + input.
       return <FieldSet key={field.name} data-invalid={!!error} aria-describedby={describedBy} className="xe:gap-2">
         <FieldLegend variant="label" className="xe:mb-0">{field.label}{required}</FieldLegend>
         {description ? <FieldDescription id={`${id}-description`} className="xe:-mt-1">{description}</FieldDescription> : null}
-        {control}
+        <RequiredTranslation.Provider value={requiredHere}>{control}</RequiredTranslation.Provider>
         {error ? <FieldError id={`${id}-error`}>{error}</FieldError> : null}
       </FieldSet>;
     }

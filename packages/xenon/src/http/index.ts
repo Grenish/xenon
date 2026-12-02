@@ -28,7 +28,7 @@ export {
   unpublishedChangesOnPage,
 } from "./admin-loader";
 export type { AdminRouteData, AdminShellPayload, LoadAdminDataOptions } from "./admin-loader";
-export type { AdminBranding } from "../ui/shared/client-config";
+export type { AdminBranding, ClientLocalization } from "../ui/shared/client-config";
 export {
   actionErrorStatus,
   claimSetup,

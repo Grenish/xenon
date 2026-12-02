@@ -145,6 +145,8 @@ export function AdminApp({ initialData, apiPath, action, router: hostRouter, fal
 
   return (
     <AdminRoot
+      localization={shell.localization}
+      translations={shell.translations}
       theme={shell.theme}
       basePath={shell.basePath}
       apiPath={shell.apiPath}

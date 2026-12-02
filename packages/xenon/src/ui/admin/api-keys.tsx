@@ -1,4 +1,6 @@
 "use client";
+import type { Translate } from "./messages";
+import { useTranslation } from "./language";
 import { RiCheckLine, RiDeleteBinLine, RiFileCopyLine, RiForbidLine, RiKey2Line, RiMoreLine } from "@remixicon/react";
 import { type FormEvent, useState } from "react";
 import { toast } from "sonner";
@@ -24,31 +26,31 @@ import { Input } from "../components/input";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "../components/select";
 import { Spinner } from "../components/spinner";
 import { useAdmin } from "../shared/admin-context";
-import { formatDate, timeAgo } from "./format";
+import { useAdminDates } from "./format";
 import { useAdminRuntime } from "./runtime";
 
 const COLLECTION_OPS: ApiKeyOperation[] = ["read", "create", "update", "delete"];
 const GLOBAL_OPS = ["read", "update"] as const;
-const OP_LABEL: Record<string, string> = { read: "Read", create: "Create", update: "Update", delete: "Delete" };
+const OP_LABEL: Record<string, string> = { read: "apiKeys.read", create: "commandPalette.create", update: "apiKeys.update", delete: "common.delete" };
 
 const EXPIRY = [
-  { value: "never", label: "Never" },
-  { value: "30", label: "In 30 days" },
-  { value: "90", label: "In 90 days" },
-  { value: "365", label: "In a year" },
+  { value: "never", label: "apiKeys.never" },
+  { value: "30", label: "apiKeys.in30Days" },
+  { value: "90", label: "apiKeys.in90Days" },
+  { value: "365", label: "apiKeys.inAYear" },
 ];
 
 type Grid = Record<string, Set<string>>;
 
-function scopeSummary(scopes: ApiKeyScopes | null, labelOf: (kind: "collections" | "globals", slug: string) => string): string {
-  if (!scopes) return "Everything its role allows";
+function scopeSummary(tr: Translate, scopes: ApiKeyScopes | null, labelOf: (kind: "collections" | "globals", slug: string) => string): string {
+  if (!scopes) return tr("apiKeys.everythingItsRoleAllows");
   const parts: string[] = [];
   for (const kind of ["collections", "globals"] as const) {
     for (const [slug, ops] of Object.entries(scopes[kind] ?? {})) {
-      if (ops.length) parts.push(`${labelOf(kind, slug)}: ${ops.map((o) => OP_LABEL[o]?.toLowerCase() ?? o).join(", ")}`);
+      if (ops.length) parts.push(`${labelOf(kind, slug)}: ${ops.map((o) => tr(OP_LABEL[o] ?? o).toLowerCase()).join(", ")}`);
     }
   }
-  return parts.length ? parts.join(" · ") : "No access";
+  return parts.length ? parts.join(" · ") : tr("apiKeys.noAccess");
 }
 
 function toScopes(collections: Grid, globals: Grid): ApiKeyScopes {
@@ -58,6 +60,8 @@ function toScopes(collections: Grid, globals: Grid): ApiKeyScopes {
 }
 
 export function ApiKeysView({ keys }: { keys: ApiKeyInfo[] }) {
+  const { formatDate, timeAgo } = useAdminDates();
+  const tr = useTranslation();
   const { collections, globals } = useAdmin();
   const { run, roles } = useAdminRuntime();
   const [createOpen, setCreateOpen] = useState(false);
@@ -120,14 +124,14 @@ export function ApiKeysView({ keys }: { keys: ApiKeyInfo[] }) {
       await navigator.clipboard.writeText(created.key);
       setCopied(true);
     } catch {
-      toast.error("Couldn't copy. Select the key and copy it by hand.");
+      toast.error(tr("apiKeys.couldnTCopySelectTheKeyAndCopyItByHand"));
     }
   }
 
   async function revoke() {
     if (!revoking) return;
     const res = await run({ type: "apiKeys.revoke", id: revoking.id }, { refresh: true });
-    if (res.ok) toast.success(`“${revoking.name}” is revoked. Requests with it fail from now on.`);
+    if (res.ok) toast.success(tr("apiKeys.isRevokedRequestsWithItFailFromNowOn", { name: revoking.name }));
     else toast.error(res.error.message);
     setRevoking(null);
   }
@@ -135,7 +139,7 @@ export function ApiKeysView({ keys }: { keys: ApiKeyInfo[] }) {
   async function remove() {
     if (!deleting) return;
     const res = await run({ type: "apiKeys.delete", id: deleting.id }, { refresh: true });
-    if (res.ok) toast.success("API key deleted.");
+    if (res.ok) toast.success(tr("apiKeys.apiKeyDeleted"));
     else toast.error(res.error.message);
     setDeleting(null);
   }
@@ -144,18 +148,18 @@ export function ApiKeysView({ keys }: { keys: ApiKeyInfo[] }) {
     <section className="xe:rounded-lg xe:border xe:border-border xe:bg-card">
       <header className="xe:flex xe:flex-wrap xe:items-start xe:justify-between xe:gap-4 xe:border-b xe:border-border xe:px-6 xe:py-5">
         <div className="xe:flex xe:flex-col xe:gap-1">
-          <h2 className="xe:text-[15px] xe:font-semibold">API keys</h2>
+          <h2 className="xe:text-[15px] xe:font-semibold">{tr("apiKeys.apiKeys")}</h2>
           <p className="xe:text-sm xe:text-muted-foreground">
-            Let scripts, apps and AI agents use the API with <code className="xe:font-mono xe:text-[13px]">Authorization: Bearer &lt;key&gt;</code>. Keys act with a role and can be limited further.
+            {tr("apiKeys.letScriptsAppsAndAiAgentsUseTheApiWith")} <code className="xe:font-mono xe:text-[13px]">Authorization: Bearer &lt;key&gt;</code>. {tr("apiKeys.roleScopes")}
           </p>
         </div>
         <Button onClick={openCreate}>
-          <RiKey2Line data-icon="inline-start" /> Create key
+          <RiKey2Line data-icon="inline-start" /> {tr("apiKeys.createKey")}
         </Button>
       </header>
 
       {keys.length === 0 ? (
-        <p className="xe:px-6 xe:py-10 xe:text-center xe:text-sm xe:text-muted-foreground">No API keys yet.</p>
+        <p className="xe:px-6 xe:py-10 xe:text-center xe:text-sm xe:text-muted-foreground">{tr("apiKeys.noApiKeysYet")}</p>
       ) : (
         <div className="xe:divide-y xe:divide-border">
           {keys.map((k) => (
@@ -165,30 +169,30 @@ export function ApiKeysView({ keys }: { keys: ApiKeyInfo[] }) {
                   <span className="xe:truncate">{k.name}</span>
                   <code className="xe:rounded xe:bg-muted xe:px-1.5 xe:py-0.5 xe:font-mono xe:text-xs xe:font-normal xe:text-muted-foreground">{k.prefix}…</code>
                   {k.status !== "active" ? (
-                    <Badge variant={k.status === "revoked" ? "destructive" : "outline"}>{k.status === "revoked" ? "Revoked" : "Expired"}</Badge>
+                    <Badge variant={k.status === "revoked" ? "destructive" : "outline"}>{k.status === "revoked" ? tr("apiKeys.revoked") : tr("apiKeys.expired")}</Badge>
                   ) : null}
                 </p>
-                <p className="xe:truncate xe:text-sm xe:text-muted-foreground">{scopeSummary(k.scopes, labelOf)}</p>
+                <p className="xe:truncate xe:text-sm xe:text-muted-foreground">{scopeSummary(tr, k.scopes, labelOf)}</p>
                 <p className="xe:truncate xe:text-xs xe:text-muted-foreground">
-                  Created {timeAgo(k.createdAt)}
+                  {tr("common.created")} {timeAgo(k.createdAt)}
                   {" · "}
-                  {k.lastUsedAt ? `last used ${timeAgo(k.lastUsedAt)}` : "never used"}
-                  {k.expiresAt && k.status === "active" ? ` · expires ${formatDate(k.expiresAt)}` : ""}
+                  {k.lastUsedAt ? tr("apiKeys.lastUsed", { value: timeAgo(k.lastUsedAt) }) : tr("apiKeys.neverUsed")}
+                  {k.expiresAt && k.status === "active" ? tr("apiKeys.expires", { value: formatDate(k.expiresAt) }) : ""}
                 </p>
               </div>
               <Badge variant={k.role === "admin" ? "outline" : "secondary"}>{roleLabel(k.role)}</Badge>
               <DropdownMenu>
-                <DropdownMenuTrigger render={<Button variant="ghost" size="icon" aria-label={`Options for ${k.name}`} />}>
+                <DropdownMenuTrigger render={<Button variant="ghost" size="icon" aria-label={tr("common.optionsFor", { name: k.name })} />}>
                   <RiMoreLine />
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end" className="xe:w-48">
                   {k.status === "active" ? (
                     <DropdownMenuItem onClick={() => setRevoking(k)}>
-                      <RiForbidLine /> Revoke
+                      <RiForbidLine /> {tr("apiKeys.revoke")}
                     </DropdownMenuItem>
                   ) : null}
                   <DropdownMenuItem variant="destructive" onClick={() => setDeleting(k)}>
-                    <RiDeleteBinLine /> Delete
+                    <RiDeleteBinLine /> {tr("common.delete")}
                   </DropdownMenuItem>
                 </DropdownMenuContent>
               </DropdownMenu>
@@ -201,30 +205,30 @@ export function ApiKeysView({ keys }: { keys: ApiKeyInfo[] }) {
         <DialogContent className="xe:sm:max-w-lg">
           <form method="post" onSubmit={create}>
             <DialogHeader>
-              <DialogTitle>Create an API key</DialogTitle>
-              <DialogDescription>You'll see the key once, right after creating it.</DialogDescription>
+              <DialogTitle>{tr("apiKeys.createAnApiKey")}</DialogTitle>
+              <DialogDescription>{tr("apiKeys.youLlSeeTheKeyOnceRightAfterCreatingIt")}</DialogDescription>
             </DialogHeader>
             <FieldGroup className="xe:max-h-[60vh] xe:overflow-y-auto xe:py-5">
               <Field>
-                <FieldLabel htmlFor="xe-k-name">Name</FieldLabel>
-                <Input id="xe-k-name" name="name" required maxLength={100} autoFocus placeholder="e.g. Website build, Claude agent" />
+                <FieldLabel htmlFor="xe-k-name">{tr("common.name")}</FieldLabel>
+                <Input id="xe-k-name" name="name" required maxLength={100} autoFocus placeholder={tr("apiKeys.eGWebsiteBuildClaudeAgent")} />
               </Field>
               <Field>
-                <FieldLabel>Role</FieldLabel>
+                <FieldLabel>{tr("common.role")}</FieldLabel>
                 <Select items={roleItems} value={role} onValueChange={(v) => setRole((v as string | null) ?? "editor")}>
-                  <SelectTrigger aria-label="Role" className="xe:w-full"><SelectValue /></SelectTrigger>
+                  <SelectTrigger aria-label={tr("common.role")} className="xe:w-full"><SelectValue /></SelectTrigger>
                   <SelectContent alignItemWithTrigger={false}>
-                    <SelectGroup>{roleItems.map((i) => <SelectItem key={i.value} value={i.value}>{i.label}</SelectItem>)}</SelectGroup>
+                    <SelectGroup>{roleItems.map((i) => <SelectItem key={i.value} value={i.value}>{tr(i.label)}</SelectItem>)}</SelectGroup>
                   </SelectContent>
                 </Select>
-                <FieldDescription>The key follows the same access rules as a user with this role.</FieldDescription>
+                <FieldDescription>{tr("apiKeys.theKeyFollowsTheSameAccessRulesAsAUserWith")}</FieldDescription>
               </Field>
               <Field>
-                <FieldLabel>Access</FieldLabel>
+                <FieldLabel>{tr("apiKeys.access")}</FieldLabel>
                 <div className="xe:grid xe:grid-cols-2 xe:gap-2" role="radiogroup">
                   {[
-                    { on: false, title: "Everything", body: "All the role allows." },
-                    { on: true, title: "Only selected", body: "Pick collections and actions." },
+                    { on: false, title: tr("apiKeys.everything"), body: "All the role allows." },
+                    { on: true, title: tr("apiKeys.onlySelected"), body: "Pick collections and actions." },
                   ].map((o) => (
                     <button
                       key={o.title}
@@ -245,8 +249,8 @@ export function ApiKeysView({ keys }: { keys: ApiKeyInfo[] }) {
                   <table className="xe:w-full xe:text-sm">
                     <thead>
                       <tr className="xe:border-b xe:border-border xe:text-xs xe:text-muted-foreground">
-                        <th className="xe:px-3 xe:py-2 xe:text-left xe:font-medium">Content</th>
-                        {COLLECTION_OPS.map((op) => <th key={op} className="xe:px-2 xe:py-2 xe:font-medium">{OP_LABEL[op]}</th>)}
+                        <th className="xe:px-3 xe:py-2 xe:text-left xe:font-medium">{tr("common.content")}</th>
+                        {COLLECTION_OPS.map((op) => <th key={op} className="xe:px-2 xe:py-2 xe:font-medium">{tr(OP_LABEL[op]!)}</th>)}
                       </tr>
                     </thead>
                     <tbody className="xe:divide-y xe:divide-border">
@@ -256,7 +260,7 @@ export function ApiKeysView({ keys }: { keys: ApiKeyInfo[] }) {
                           {COLLECTION_OPS.map((op) => (
                             <td key={op} className="xe:px-2 xe:py-2 xe:text-center">
                               <Checkbox
-                                aria-label={`${OP_LABEL[op]} ${c.labels.plural}`}
+                                aria-label={`${tr(OP_LABEL[op]!)} ${c.labels.plural}`}
                                 checked={collectionGrid[c.slug]?.has(op) ?? false}
                                 onCheckedChange={(on) => toggle(setCollectionGrid, c.slug, op, on === true)}
                               />
@@ -271,7 +275,7 @@ export function ApiKeysView({ keys }: { keys: ApiKeyInfo[] }) {
                             <td key={op} className="xe:px-2 xe:py-2 xe:text-center">
                               {(GLOBAL_OPS as readonly string[]).includes(op) ? (
                                 <Checkbox
-                                  aria-label={`${OP_LABEL[op]} ${g.label}`}
+                                  aria-label={`${tr(OP_LABEL[op]!)} ${g.label}`}
                                   checked={globalGrid[g.slug]?.has(op) ?? false}
                                   onCheckedChange={(on) => toggle(setGlobalGrid, g.slug, op, on === true)}
                                 />
@@ -285,21 +289,21 @@ export function ApiKeysView({ keys }: { keys: ApiKeyInfo[] }) {
                 </div>
               ) : null}
               <Field>
-                <FieldLabel>Expires</FieldLabel>
-                <Select items={EXPIRY} value={expiry} onValueChange={(v) => setExpiry((v as string | null) ?? "never")}>
-                  <SelectTrigger aria-label="Expires" className="xe:w-full"><SelectValue /></SelectTrigger>
+                <FieldLabel>{tr("apiKeys.expires2")}</FieldLabel>
+                <Select items={EXPIRY.map(e => ({ ...e, label: tr(e.label) }))} value={expiry} onValueChange={(v) => setExpiry((v as string | null) ?? "never")}>
+                  <SelectTrigger aria-label={tr("apiKeys.expires2")} className="xe:w-full"><SelectValue /></SelectTrigger>
                   <SelectContent alignItemWithTrigger={false}>
-                    <SelectGroup>{EXPIRY.map((i) => <SelectItem key={i.value} value={i.value}>{i.label}</SelectItem>)}</SelectGroup>
+                    <SelectGroup>{EXPIRY.map((i) => <SelectItem key={i.value} value={i.value}>{tr(i.label)}</SelectItem>)}</SelectGroup>
                   </SelectContent>
                 </Select>
               </Field>
             </FieldGroup>
             <DialogFooter>
               <Button type="button" variant="outline" onClick={() => setCreateOpen(false)}>
-                Cancel
+                {tr("common.cancel")}
               </Button>
               <Button type="submit" disabled={pending}>
-                {pending && <Spinner className="xe:size-4" />} Create key
+                {pending && <Spinner className="xe:size-4" />} {tr("apiKeys.createKey")}
               </Button>
             </DialogFooter>
           </form>
@@ -309,21 +313,21 @@ export function ApiKeysView({ keys }: { keys: ApiKeyInfo[] }) {
       <Dialog open={!!created} onOpenChange={(o) => !o && setCreated(null)}>
         <DialogContent className="xe:sm:max-w-lg">
           <DialogHeader>
-            <DialogTitle>Copy your new key</DialogTitle>
+            <DialogTitle>{tr("apiKeys.copyYourNewKey")}</DialogTitle>
             <DialogDescription>
-              This is the only time “{created?.name}” is shown. Store it somewhere safe, like your host's environment variables.
+              {tr("apiKeys.thisIsTheOnlyTime")}{created?.name}{tr("apiKeys.isShownStoreItSomewhereSafeLikeYourHostSEnvironment")}
             </DialogDescription>
           </DialogHeader>
           <div className="xe:flex xe:items-center xe:gap-2 xe:py-5">
-            <Input readOnly value={created?.key ?? ""} aria-label="API key" className="xe:font-mono xe:text-xs" onFocus={(e) => e.currentTarget.select()} />
+            <Input readOnly value={created?.key ?? ""} aria-label={tr("apiKeys.apiKey")} className="xe:font-mono xe:text-xs" onFocus={(e) => e.currentTarget.select()} />
             <Button type="button" variant="outline" onClick={copy}>
               {copied ? <RiCheckLine data-icon="inline-start" /> : <RiFileCopyLine data-icon="inline-start" />}
-              {copied ? "Copied" : "Copy"}
+              {copied ? tr("common.copied") : tr("common.copy")}
             </Button>
           </div>
           <DialogFooter>
             <Button type="button" onClick={() => setCreated(null)}>
-              Done
+              {tr("common.done")}
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -332,13 +336,13 @@ export function ApiKeysView({ keys }: { keys: ApiKeyInfo[] }) {
       <AlertDialog open={!!revoking} onOpenChange={(o) => !o && setRevoking(null)}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Revoke “{revoking?.name}”?</AlertDialogTitle>
-            <AlertDialogDescription>Requests using this key fail immediately. This can't be undone.</AlertDialogDescription>
+            <AlertDialogTitle>{tr("apiKeys.revoke2")}{revoking?.name}”?</AlertDialogTitle>
+            <AlertDialogDescription>{tr("apiKeys.requestsUsingThisKeyFailImmediatelyThisCanTBeUndone")}</AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogCancel>{tr("common.cancel")}</AlertDialogCancel>
             <AlertDialogAction variant="destructive" onClick={revoke}>
-              Revoke
+              {tr("apiKeys.revoke")}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
@@ -347,13 +351,13 @@ export function ApiKeysView({ keys }: { keys: ApiKeyInfo[] }) {
       <AlertDialog open={!!deleting} onOpenChange={(o) => !o && setDeleting(null)}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Delete “{deleting?.name}”?</AlertDialogTitle>
-            <AlertDialogDescription>It's removed from this list{deleting?.status === "active" ? " and stops working immediately" : ""}.</AlertDialogDescription>
+            <AlertDialogTitle>{tr("apiKeys.delete")}{deleting?.name}”?</AlertDialogTitle>
+            <AlertDialogDescription>{tr("apiKeys.itSRemovedFromThisList")}{deleting?.status === "active" ? tr("apiKeys.andStopsWorkingImmediately") : ""}.</AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogCancel>{tr("common.cancel")}</AlertDialogCancel>
             <AlertDialogAction variant="destructive" onClick={remove}>
-              Delete
+              {tr("common.delete")}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

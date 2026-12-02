@@ -334,7 +334,7 @@ export function createDatabaseAdapter(connect: () => Promise<Connection>): Datab
         : eq(t.collection, args.collection);
       const filters = [
         collectionFilter,
-        compileWhere(args.where, args.source, indexedFields),
+        compileWhere(args.where, args.source, indexedFields, args.localization),
       ];
       const trash = args.trash ?? "exclude";
       if (trash === "exclude") filters.push(sql`${t.deletedAt} is null`);
@@ -351,7 +351,7 @@ export function createDatabaseAdapter(connect: () => Promise<Connection>): Datab
 
       const orderBy = searchQuery && !args.sort?.trim()
         ? compileSearchRankOrder(args.source, searchQuery)
-        : compileOrderBy(args.sort, args.source);
+        : compileOrderBy(args.sort, args.source, args.localization);
       const [{ total } = { total: 0 }] = await db().select({ total: count() }).from(t).where(condition);
       let query = db().select().from(t).where(condition).orderBy(orderBy).$dynamic();
       if (limit > 0) query = query.limit(limit).offset((page - 1) * limit);

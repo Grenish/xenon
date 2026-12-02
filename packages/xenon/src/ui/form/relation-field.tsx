@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslation } from "../admin/language";
 import { useMemo, useState } from "react";
 import { RiCloseLine } from "@remixicon/react";
 import { Combobox, ComboboxContent, ComboboxEmpty, ComboboxInput, ComboboxItem, ComboboxList } from "../components/combobox";
@@ -10,6 +11,7 @@ import { useDocumentSearch } from "./use-document-search";
 import type { FieldInputProps } from "./field-types";
 
 export function RelationField(props: FieldInputProps) {
+  const tr = useTranslation();
   const [query, setQuery] = useState("");
   const ids = props.field.hasMany ? Array.isArray(props.value) ? props.value as string[] : [] : typeof props.value === "string" ? [props.value] : [];
   const collection = props.field.relationTo ?? "";
@@ -24,14 +26,14 @@ export function RelationField(props: FieldInputProps) {
   };
   return <div className="xe:flex xe:flex-col xe:gap-2">
     {ids.length ? <div className="xe:flex xe:flex-wrap xe:gap-1.5">{ids.map((id) => <Badge key={id} variant="secondary">
-      {byId.get(id)?.title ?? (selected.loading ? "Loading…" : "Unavailable item")}
-      {!disabled ? <Button type="button" variant="ghost" size="icon-xs" aria-label={`Remove ${byId.get(id)?.title ?? "item"}`} onClick={() => props.onChange(props.field.hasMany ? ids.filter((value) => value !== id) : null)}><RiCloseLine /></Button> : null}
+      {byId.get(id)?.title ?? (selected.loading ? tr("common.loading") : tr("relationField.unavailableItem"))}
+      {!disabled ? <Button type="button" variant="ghost" size="icon-xs" aria-label={tr("common.remove", { value: byId.get(id)?.title ?? "item" })} onClick={() => props.onChange(props.field.hasMany ? ids.filter((value) => value !== id) : null)}><RiCloseLine /></Button> : null}
     </Badge>)}</div> : null}
     <Combobox<DocSummary> items={search.result.docs} value={null} disabled={disabled} inputValue={query} onInputValueChange={(value) => setQuery(value)}
       onValueChange={choose} itemToStringLabel={(item) => item.title} itemToStringValue={(item) => item.id} filter={null}>
       <ComboboxInput id={props.id} aria-labelledby={`${props.id}-label`} aria-invalid={props["aria-invalid"]} aria-describedby={props["aria-describedby"]}
-        placeholder={props.field.admin.placeholder ?? "Search for an item…"} disabled={disabled} />
-      <ComboboxContent><ComboboxEmpty>{search.loading ? "Searching…" : search.error || "No matching items."}</ComboboxEmpty>
+        placeholder={props.field.admin.placeholder ?? tr("relationField.searchForAnItem")} disabled={disabled} />
+      <ComboboxContent><ComboboxEmpty>{search.loading ? tr("common.searching") : search.error || tr("relationField.noMatchingItems")}</ComboboxEmpty>
         <ComboboxList>{(item: DocSummary) => <ComboboxItem key={item.id} value={item} disabled={ids.includes(item.id)}>{item.title}</ComboboxItem>}</ComboboxList>
       </ComboboxContent>
     </Combobox>

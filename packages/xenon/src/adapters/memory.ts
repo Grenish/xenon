@@ -95,7 +95,7 @@ export function memoryAdapter(): DatabaseAdapter {
         if (row.collection !== collection || !inTrashScope(row, trash)) return false;
         // Published reads skip drafts and documents whose scheduled unpublish has passed.
         if (source !== "draft" && (row.status !== "published" || expired(row, now))) return false;
-        if (!matches(row, where, source)) return false;
+        if (!matches(row, where, source, args.localization)) return false;
         if (!query) return true;
         const entry = searchIndex.get(row.id);
         const text = source === "draft" ? (entry?.draft ?? entry?.live ?? "") : (entry?.live ?? "");
@@ -116,8 +116,8 @@ export function memoryAdapter(): DatabaseAdapter {
         const descending = effectiveSort.startsWith("-");
         const key = descending ? effectiveSort.slice(1) : effectiveSort;
         rows.sort((left, right) => {
-          const a = valueFor(left, key, source);
-          const b = valueFor(right, key, source);
+          const a = valueFor(left, key, source, args.localization);
+          const b = valueFor(right, key, source, args.localization);
           if (a == null && b != null) return 1;
           if (a != null && b == null) return -1;
           const comparison = compareValues(a, b) ?? 0;

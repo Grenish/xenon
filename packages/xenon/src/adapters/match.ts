@@ -1,3 +1,4 @@
+import { localeBoundary, type LocaleQuery } from "./locale-query";
 import type { DocumentRecord, Where, WhereOperators } from "./types";
 
 /*
@@ -104,10 +105,19 @@ export function getPathValue(data: Record<string, unknown>, path: readonly strin
   return current;
 }
 
-export function valueFor(record: DocumentRecord, key: string, source: "published" | "draft"): unknown {
+export function valueFor(record: DocumentRecord, key: string, source: "published" | "draft", localization?: LocaleQuery): unknown {
   if (key === "createdAt" || key === "updatedAt") return record[key].toISOString();
   if (systemKeys.has(key)) return record[key as keyof DocumentRecord];
   const data = source === "draft" ? record.draftData ?? record.data : record.data;
+  const path = localeBoundary(key, localization);
+  if (path && localization) {
+    let value = getPathValue(data, path.split("."));
+    if (value && typeof value === "object" && !Array.isArray(value) && Object.keys(value).every(k => localization.codes.includes(k))) {
+      const map = value as Record<string, unknown>;
+      value = map[localization.chain.find(code => map[code] != null) ?? ""];
+    } else if (!localization.chain.includes(localization.defaultLocale)) value = undefined;
+    return key === path ? value : getPathValue(value as Record<string, unknown>, key.slice(path.length + 1).split("."));
+  }
   if (!key.includes(".")) return Object.hasOwn(data, key) ? data[key] : undefined;
   const parts = key.split(".");
   if (parts.some((p) => !p)) return undefined;
@@ -115,13 +125,13 @@ export function valueFor(record: DocumentRecord, key: string, source: "published
 }
 
 /** Whether `record` (read from `source`) satisfies `where`, with the same semantics as the Postgres compiler. */
-export function matchesWhere(record: DocumentRecord, where: Where, source: "published" | "draft"): boolean {
+export function matchesWhere(record: DocumentRecord, where: Where, source: "published" | "draft", localization?: LocaleQuery): boolean {
   return Object.entries(where).every(([key, operators]) => {
     if (operators === undefined) return true;
-    if (key === "and") return Array.isArray(operators) && operators.every((part) => matchesWhere(record, part, source));
-    if (key === "or") return Array.isArray(operators) && operators.some((part) => matchesWhere(record, part, source));
+    if (key === "and") return Array.isArray(operators) && operators.every((part) => matchesWhere(record, part, source, localization));
+    if (key === "or") return Array.isArray(operators) && operators.some((part) => matchesWhere(record, part, source, localization));
     if (!operators || Array.isArray(operators)) return false;
-    return matchesOperators(valueFor(record, key, source), operators, key === "createdAt" || key === "updatedAt");
+    return matchesOperators(valueFor(record, key, source, localization), operators, key === "createdAt" || key === "updatedAt");
   });
 }
 

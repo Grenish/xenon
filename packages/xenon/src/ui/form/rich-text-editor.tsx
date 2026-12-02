@@ -1,5 +1,7 @@
 "use client";
 
+import type { Translate } from "../admin/messages";
+import { useTranslation } from "../admin/language";
 import { type ComponentType, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { EditorContent, useEditor, useEditorState, type Editor } from "@tiptap/react";
@@ -39,15 +41,15 @@ type Icon = ComponentType<{ className?: string }>;
 interface BlockType { id: string; label: string; icon: Icon; isActive(editor: Editor): boolean; run(editor: Editor): void }
 
 const BLOCK_TYPES: BlockType[] = [
-  { id: "paragraph", label: "Text", icon: RiText, isActive: (e) => e.isActive("paragraph"), run: (e) => e.chain().focus().setParagraph().run() },
+  { id: "paragraph", label: "richText.text", icon: RiText, isActive: (e) => e.isActive("paragraph"), run: (e) => e.chain().focus().setParagraph().run() },
   ...([1, 2, 3] as const).map((level): BlockType => ({
-    id: `h${level}`, label: `Heading ${level}`, icon: [RiH1, RiH2, RiH3][level - 1]!,
+    id: `h${level}`, label: ["richText.heading1", "richText.heading2", "richText.heading3"][level - 1]!, icon: [RiH1, RiH2, RiH3][level - 1]!,
     isActive: (e) => e.isActive("heading", { level }), run: (e) => e.chain().focus().setHeading({ level }).run(),
   })),
-  { id: "bulletList", label: "Bulleted list", icon: RiListUnordered, isActive: (e) => e.isActive("bulletList"), run: (e) => e.chain().focus().toggleBulletList().run() },
-  { id: "orderedList", label: "Numbered list", icon: RiListOrdered, isActive: (e) => e.isActive("orderedList"), run: (e) => e.chain().focus().toggleOrderedList().run() },
-  { id: "blockquote", label: "Quote", icon: RiDoubleQuotesL, isActive: (e) => e.isActive("blockquote"), run: (e) => e.chain().focus().toggleBlockquote().run() },
-  { id: "codeBlock", label: "Code block", icon: RiCodeBoxLine, isActive: (e) => e.isActive("codeBlock"), run: (e) => e.chain().focus().toggleCodeBlock().run() },
+  { id: "bulletList", label: "richText.bulletedList", icon: RiListUnordered, isActive: (e) => e.isActive("bulletList"), run: (e) => e.chain().focus().toggleBulletList().run() },
+  { id: "orderedList", label: "richText.numberedList", icon: RiListOrdered, isActive: (e) => e.isActive("orderedList"), run: (e) => e.chain().focus().toggleOrderedList().run() },
+  { id: "blockquote", label: "richText.quote", icon: RiDoubleQuotesL, isActive: (e) => e.isActive("blockquote"), run: (e) => e.chain().focus().toggleBlockquote().run() },
+  { id: "codeBlock", label: "richText.codeBlock", icon: RiCodeBoxLine, isActive: (e) => e.isActive("codeBlock"), run: (e) => e.chain().focus().toggleCodeBlock().run() },
 ];
 
 /** The block shown in the toolbar: wrappers (lists, quote) win over the paragraph inside them. */
@@ -57,29 +59,29 @@ function currentBlock(editor: Editor): BlockType {
 }
 
 const MARKS: { name: string; label: string; shortcut?: string; icon: Icon; run(editor: Editor): void }[] = [
-  { name: "bold", label: "Bold", shortcut: "⌘B", icon: RiBold, run: (e) => e.chain().focus().toggleBold().run() },
-  { name: "italic", label: "Italic", shortcut: "⌘I", icon: RiItalic, run: (e) => e.chain().focus().toggleItalic().run() },
-  { name: "underline", label: "Underline", shortcut: "⌘U", icon: RiUnderline, run: (e) => e.chain().focus().toggleUnderline().run() },
-  { name: "strike", label: "Strikethrough", shortcut: "⌘⇧S", icon: RiStrikethrough, run: (e) => e.chain().focus().toggleStrike().run() },
-  { name: "code", label: "Inline code", shortcut: "⌘E", icon: RiCodeLine, run: (e) => e.chain().focus().toggleCode().run() },
+  { name: "bold", label: "richText.bold", shortcut: "⌘B", icon: RiBold, run: (e) => e.chain().focus().toggleBold().run() },
+  { name: "italic", label: "richText.italic", shortcut: "⌘I", icon: RiItalic, run: (e) => e.chain().focus().toggleItalic().run() },
+  { name: "underline", label: "richText.underline", shortcut: "⌘U", icon: RiUnderline, run: (e) => e.chain().focus().toggleUnderline().run() },
+  { name: "strike", label: "richText.strikethrough", shortcut: "⌘⇧S", icon: RiStrikethrough, run: (e) => e.chain().focus().toggleStrike().run() },
+  { name: "code", label: "richText.inlineCode", shortcut: "⌘E", icon: RiCodeLine, run: (e) => e.chain().focus().toggleCode().run() },
 ];
 
-function slashItems(openImages: (() => void) | null, blocks: ClientBlock[], addBlock: (block: ClientBlock) => void): SlashItem[] {
+function slashItems(tr: Translate, openImages: (() => void) | null, blocks: ClientBlock[], addBlock: (block: ClientBlock) => void): SlashItem[] {
   const items: SlashItem[] = [
-    { id: "text", title: "Text", description: "Plain paragraph", group: "Basic blocks", keywords: ["paragraph", "p"], icon: RiText, run: (e) => e.chain().focus().setParagraph().run() },
-    { id: "h1", title: "Heading 1", description: "Large section title", group: "Basic blocks", keywords: ["h1", "title"], icon: RiH1, run: (e) => e.chain().focus().setHeading({ level: 1 }).run() },
-    { id: "h2", title: "Heading 2", description: "Medium section title", group: "Basic blocks", keywords: ["h2", "subtitle"], icon: RiH2, run: (e) => e.chain().focus().setHeading({ level: 2 }).run() },
-    { id: "h3", title: "Heading 3", description: "Small section title", group: "Basic blocks", keywords: ["h3"], icon: RiH3, run: (e) => e.chain().focus().setHeading({ level: 3 }).run() },
-    { id: "quote", title: "Quote", description: "Highlight a quotation", group: "Basic blocks", keywords: ["blockquote", "citation"], icon: RiDoubleQuotesL, run: (e) => e.chain().focus().setBlockquote().run() },
-    { id: "code", title: "Code block", description: "Monospaced code snippet", group: "Basic blocks", keywords: ["pre", "snippet"], icon: RiCodeBoxLine, run: (e) => e.chain().focus().setCodeBlock().run() },
-    { id: "table", title: "Table", description: "Rows and columns", group: "Basic blocks", keywords: ["grid", "columns", "rows", "spreadsheet"], icon: RiTable2, run: (e) => insertTable(e) },
-    { id: "bullet", title: "Bulleted list", description: "A simple list", group: "Lists", keywords: ["ul", "unordered", "bullet"], icon: RiListUnordered, run: (e) => e.chain().focus().toggleBulletList().run() },
-    { id: "numbered", title: "Numbered list", description: "A list with numbers", group: "Lists", keywords: ["ol", "ordered", "number"], icon: RiListOrdered, run: (e) => e.chain().focus().toggleOrderedList().run() },
-    { id: "divider", title: "Divider", description: "Separate sections", group: "Media", keywords: ["hr", "rule", "line", "separator"], icon: RiSeparator, run: (e) => e.chain().focus().setHorizontalRule().run() },
+    { id: "text", title: tr("richText.text"), description: tr("richText.plainParagraph"), group: tr("richText.basicBlocks"), keywords: ["paragraph", "p"], icon: RiText, run: (e) => e.chain().focus().setParagraph().run() },
+    { id: "h1", title: tr("richText.heading1"), description: tr("richText.largeSectionTitle"), group: tr("richText.basicBlocks"), keywords: ["h1", "title"], icon: RiH1, run: (e) => e.chain().focus().setHeading({ level: 1 }).run() },
+    { id: "h2", title: tr("richText.heading2"), description: tr("richText.mediumSectionTitle"), group: tr("richText.basicBlocks"), keywords: ["h2", "subtitle"], icon: RiH2, run: (e) => e.chain().focus().setHeading({ level: 2 }).run() },
+    { id: "h3", title: tr("richText.heading3"), description: tr("richText.smallSectionTitle"), group: tr("richText.basicBlocks"), keywords: ["h3"], icon: RiH3, run: (e) => e.chain().focus().setHeading({ level: 3 }).run() },
+    { id: "quote", title: tr("richText.quote"), description: tr("richText.highlightAQuotation"), group: tr("richText.basicBlocks"), keywords: ["blockquote", "citation"], icon: RiDoubleQuotesL, run: (e) => e.chain().focus().setBlockquote().run() },
+    { id: "code", title: tr("richText.codeBlock"), description: tr("richText.monospacedCodeSnippet"), group: tr("richText.basicBlocks"), keywords: ["pre", "snippet"], icon: RiCodeBoxLine, run: (e) => e.chain().focus().setCodeBlock().run() },
+    { id: "table", title: tr("common.table"), description: tr("richText.rowsAndColumns"), group: tr("richText.basicBlocks"), keywords: ["grid", "columns", "rows", "spreadsheet"], icon: RiTable2, run: (e) => insertTable(e) },
+    { id: "bullet", title: tr("richText.bulletedList"), description: tr("richText.aSimpleList"), group: tr("richText.lists"), keywords: ["ul", "unordered", "bullet"], icon: RiListUnordered, run: (e) => e.chain().focus().toggleBulletList().run() },
+    { id: "numbered", title: tr("richText.numberedList"), description: tr("richText.aListWithNumbers"), group: tr("richText.lists"), keywords: ["ol", "ordered", "number"], icon: RiListOrdered, run: (e) => e.chain().focus().toggleOrderedList().run() },
+    { id: "divider", title: tr("richTextEditor.divider"), description: tr("richText.separateSections"), group: tr("dashboard.media"), keywords: ["hr", "rule", "line", "separator"], icon: RiSeparator, run: (e) => e.chain().focus().setHorizontalRule().run() },
   ];
-  if (openImages) items.push({ id: "image", title: "Image", description: "From your media library", group: "Media", keywords: ["picture", "photo", "media", "img"], icon: RiImageAddLine, run: () => openImages() });
+  if (openImages) items.push({ id: "image", title: tr("richTextEditor.image"), description: tr("richText.fromYourMediaLibrary"), group: tr("dashboard.media"), keywords: ["picture", "photo", "media", "img"], icon: RiImageAddLine, run: () => openImages() });
   for (const block of blocks) {
-    items.push({ id: `block:${block.slug}`, title: block.labels.singular, description: block.description ?? "Embedded block", group: "Blocks", keywords: ["block", "embed", block.slug], icon: RiPuzzle2Line, run: () => addBlock(block) });
+    items.push({ id: `block:${block.slug}`, title: block.labels.singular, description: block.description ?? tr("richText.embeddedBlock"), group: tr("richText.blocks"), keywords: ["block", "embed", block.slug], icon: RiPuzzle2Line, run: () => addBlock(block) });
   }
   return items;
 }
@@ -153,6 +155,7 @@ function useLinkSuggestions(query: string): { loading: boolean; items: LinkSugge
 }
 
 function LinkForm({ editor, onDone, autoFocus = true, compact = false }: { editor: Editor; onDone(): void; autoFocus?: boolean; compact?: boolean }) {
+  const tr = useTranslation();
   const id = useId();
   const { collections } = useAdmin();
   const attrs = editor.getAttributes("link") as { href?: string; docId?: string | null; docCollection?: string | null };
@@ -170,9 +173,9 @@ function LinkForm({ editor, onDone, autoFocus = true, compact = false }: { edito
     if (message) setError(message); else onDone();
   }
   return <div className={cn("xe:flex xe:flex-col xe:gap-2", compact && "xe:w-80")}>
-    {!compact ? <Label htmlFor={id}>Link</Label> : null}
+    {!compact ? <Label htmlFor={id}>{tr("richTextEditor.link")}</Label> : null}
     <div className="xe:flex xe:items-center xe:gap-1.5">
-      <Input id={id} value={value} autoFocus={autoFocus} placeholder={canLink ? "Paste a link or search pages" : "Paste or type a link"} aria-label="Link address" aria-invalid={!!error}
+      <Input id={id} value={value} autoFocus={autoFocus} placeholder={canLink ? tr("richTextEditor.pasteALinkOrSearchPages") : tr("richTextEditor.pasteOrTypeALink")} aria-label={tr("richTextEditor.linkAddress")} aria-invalid={!!error}
         role={canLink ? "combobox" : undefined} aria-expanded={canLink ? suggestions.items.length > 0 : undefined} aria-controls={canLink ? `${id}-pages` : undefined}
         aria-activedescendant={highlighted ? `${id}-page-${active}` : undefined}
         className={cn(compact && "xe:h-8")} onChange={(event) => { setValue(event.target.value); setError(""); setActive(0); }}
@@ -182,21 +185,21 @@ function LinkForm({ editor, onDone, autoFocus = true, compact = false }: { edito
           else if (event.key === "Enter") { event.preventDefault(); submit(); }
           else if (event.key === "Escape") { event.preventDefault(); onDone(); editor.commands.focus(); }
         }} />
-      <Button type="button" size="icon-sm" variant="ghost" aria-label="Apply link" onClick={submit}><RiCornerDownLeftLine /></Button>
-      {existing ? <Button type="button" size="icon-sm" variant="ghost" aria-label="Remove link" onClick={() => { editor.chain().focus().extendMarkRange("link").unsetLink().run(); onDone(); }}><RiLinkUnlink /></Button> : null}
+      <Button type="button" size="icon-sm" variant="ghost" aria-label={tr("richTextEditor.applyLink")} onClick={submit}><RiCornerDownLeftLine /></Button>
+      {existing ? <Button type="button" size="icon-sm" variant="ghost" aria-label={tr("richTextEditor.removeLink")} onClick={() => { editor.chain().focus().extendMarkRange("link").unsetLink().run(); onDone(); }}><RiLinkUnlink /></Button> : null}
     </div>
-    {linkedTo && value === existing ? <p className="xe:flex xe:items-center xe:gap-1.5 xe:text-xs xe:text-muted-foreground"><RiArticleLine className="xe:size-3.5" />Links to a {linkedTo.labels.singular.toLowerCase()}; the address follows its URL.</p> : null}
-    {suggestions.loading ? <p role="status" className="xe:flex xe:items-center xe:gap-2 xe:text-xs xe:text-muted-foreground"><Spinner className="xe:size-3" />Searching pages…</p> : null}
-    {suggestions.items.length ? <div id={`${id}-pages`} role="listbox" aria-label="Pages" className="xe:-mx-1 xe:flex xe:max-h-56 xe:flex-col xe:overflow-y-auto">
+    {linkedTo && value === existing ? <p className="xe:flex xe:items-center xe:gap-1.5 xe:text-xs xe:text-muted-foreground"><RiArticleLine className="xe:size-3.5" />{tr("richTextEditor.linksToA")} {linkedTo.labels.singular.toLowerCase()}{tr("richTextEditor.theAddressFollowsItsUrl")}</p> : null}
+    {suggestions.loading ? <p role="status" className="xe:flex xe:items-center xe:gap-2 xe:text-xs xe:text-muted-foreground"><Spinner className="xe:size-3" />{tr("richTextEditor.searchingPages")}</p> : null}
+    {suggestions.items.length ? <div id={`${id}-pages`} role="listbox" aria-label={tr("richTextEditor.pages")} className="xe:-mx-1 xe:flex xe:max-h-56 xe:flex-col xe:overflow-y-auto">
       {suggestions.items.map((item, index) => <div key={`${item.collection}:${item.doc.id}`} id={`${id}-page-${index}`} role="option" aria-selected={index === active} aria-disabled={!item.doc.href}
         onMouseMove={() => setActive(index)} onMouseDown={(event) => event.preventDefault()}
         onClick={() => { if (item.doc.href) { applyDocLink(editor, item.collection, item.doc); onDone(); } }}
         className={cn("xe:flex xe:cursor-pointer xe:items-center xe:gap-2 xe:rounded-md xe:px-2 xe:py-1.5", index === active && "xe:bg-accent", !item.doc.href && "xe:cursor-not-allowed xe:opacity-50")}>
         <RiArticleLine className="xe:size-4 xe:shrink-0 xe:text-muted-foreground" />
         <span className="xe:min-w-0 xe:flex-1"><span className="xe:block xe:truncate xe:text-sm">{item.doc.title}</span>
-          <span className="xe:block xe:truncate xe:text-xs xe:text-muted-foreground">{item.collectionLabel} · {item.doc.href ?? "No public URL"}</span></span>
+          <span className="xe:block xe:truncate xe:text-xs xe:text-muted-foreground">{item.collectionLabel} · {item.doc.href ?? tr("richTextEditor.noPublicUrl")}</span></span>
       </div>)}
-    </div> : !suggestions.loading && canLink && value.trim() && value !== existing && !looksLikeUrl(value) ? <p className="xe:text-xs xe:text-muted-foreground">No matching pages. Press Enter to use it as a web address.</p> : null}
+    </div> : !suggestions.loading && canLink && value.trim() && value !== existing && !looksLikeUrl(value) ? <p className="xe:text-xs xe:text-muted-foreground">{tr("richTextEditor.noMatchingPagesPressEnterToUseItAsAWeb")}</p> : null}
     {error ? <p role="alert" className="xe:text-xs xe:text-destructive">{error}</p> : null}
   </div>;
 }
@@ -205,6 +208,7 @@ function Toolbar({ editor, disabled, onImage, imageButton, canvas, blocks, onBlo
   editor: Editor; disabled?: boolean; onImage: (() => void) | null; imageButton: React.RefObject<HTMLButtonElement | null>; canvas?: boolean;
   blocks: ClientBlock[]; onBlock(block: ClientBlock): void; blockButton: React.RefObject<HTMLButtonElement | null>;
 }) {
+  const tr = useTranslation();
   const [linkOpen, setLinkOpen] = useState(false);
   const state = useEditorState({ editor, selector: ({ editor: e }) => ({
     block: currentBlock(e).id,
@@ -214,41 +218,41 @@ function Toolbar({ editor, disabled, onImage, imageButton, canvas, blocks, onBlo
     undo: e.can().undo(), redo: e.can().redo(),
   }) });
   const block = BLOCK_TYPES.find((b) => b.id === state.block) ?? BLOCK_TYPES[0]!;
-  return <div role="toolbar" aria-label="Formatting" aria-orientation="horizontal"
+  return <div role="toolbar" aria-label={tr("richTextEditor.formatting")} aria-orientation="horizontal"
     className={cn("xe:sticky xe:top-12 xe:z-10 xe:flex xe:items-center xe:gap-0.5 xe:overflow-x-auto xe:[scrollbar-width:none] xe:lg:top-0",
       canvas ? "xe:-mx-2 xe:border-y xe:border-rule xe:bg-background xe:px-1 xe:py-1.5 xe:font-sans" : "xe:rounded-t-md xe:border-b xe:border-border xe:bg-card xe:px-1.5 xe:py-1")}>
     <DropdownMenu>
-      <DropdownMenuTrigger disabled={disabled} render={<Button type="button" variant="ghost" size="sm" className="xe:w-36 xe:shrink-0 xe:justify-between xe:font-normal" aria-label={`Block type: ${block.label}`} onMouseDown={(event) => event.preventDefault()} />}>
-        <span className="xe:flex xe:items-center xe:gap-1.5"><block.icon className="xe:size-4 xe:text-muted-foreground" />{block.label}</span><RiArrowDownSLine className="xe:size-4 xe:text-muted-foreground" />
+      <DropdownMenuTrigger disabled={disabled} render={<Button type="button" variant="ghost" size="sm" className="xe:w-36 xe:shrink-0 xe:justify-between xe:font-normal" aria-label={tr("richTextEditor.blockType", { label: tr(block.label) })} onMouseDown={(event) => event.preventDefault()} />}>
+        <span className="xe:flex xe:items-center xe:gap-1.5"><block.icon className="xe:size-4 xe:text-muted-foreground" />{tr(block.label)}</span><RiArrowDownSLine className="xe:size-4 xe:text-muted-foreground" />
       </DropdownMenuTrigger>
       <DropdownMenuContent align="start" className="xe:w-48" finalFocus={false}>
         <DropdownMenuGroup>{BLOCK_TYPES.map((item) => <DropdownMenuItem key={item.id} onClick={() => item.run(editor)} className={cn(item.id === block.id && "xe:bg-accent")}>
-          <item.icon />{item.label}</DropdownMenuItem>)}</DropdownMenuGroup>
+          <item.icon />{tr(item.label)}</DropdownMenuItem>)}</DropdownMenuGroup>
       </DropdownMenuContent>
     </DropdownMenu>
     <Separator orientation="vertical" className="xe:mx-1 xe:h-5" />
-    {MARKS.map((mark) => <ToolButton key={mark.name} label={mark.label} shortcut={mark.shortcut} icon={mark.icon} active={state.marks.includes(mark.name)} disabled={disabled} onClick={() => mark.run(editor)} />)}
+    {MARKS.map((mark) => <ToolButton key={mark.name} label={tr(mark.label)} shortcut={mark.shortcut} icon={mark.icon} active={state.marks.includes(mark.name)} disabled={disabled} onClick={() => mark.run(editor)} />)}
     <Separator orientation="vertical" className="xe:mx-1 xe:h-5" />
     <Popover open={linkOpen} onOpenChange={setLinkOpen}>
-      <Tooltip><TooltipTrigger render={<PopoverTrigger render={<Button type="button" variant="ghost" size="icon-sm" aria-label="Link" aria-pressed={state.link} disabled={disabled}
+      <Tooltip><TooltipTrigger render={<PopoverTrigger render={<Button type="button" variant="ghost" size="icon-sm" aria-label={tr("richTextEditor.link")} aria-pressed={state.link} disabled={disabled}
         onMouseDown={(event) => event.preventDefault()} className={cn("xe:text-muted-foreground xe:hover:text-foreground", state.link && "xe:bg-accent xe:text-foreground")} />} />}><RiLink className="xe:size-4" /></TooltipTrigger>
-        <TooltipContent>Link<span className="xe:ml-2 xe:text-muted-foreground">⌘K</span></TooltipContent></Tooltip>
+        <TooltipContent>{tr("richTextEditor.link")}<span className="xe:ml-2 xe:text-muted-foreground">⌘K</span></TooltipContent></Tooltip>
       <PopoverContent className="xe:w-80">{linkOpen ? <LinkForm editor={editor} onDone={() => setLinkOpen(false)} /> : null}</PopoverContent>
     </Popover>
-    {onImage ? <ToolButton label="Image" icon={RiImageAddLine} disabled={disabled} onClick={onImage} buttonRef={imageButton} /> : null}
-    <ToolButton label="Table" icon={RiTable2} disabled={disabled || state.table} onClick={() => insertTable(editor)} />
-    <ToolButton label="Divider" icon={RiSeparator} disabled={disabled} onClick={() => editor.chain().focus().setHorizontalRule().run()} />
+    {onImage ? <ToolButton label={tr("richTextEditor.image")} icon={RiImageAddLine} disabled={disabled} onClick={onImage} buttonRef={imageButton} /> : null}
+    <ToolButton label={tr("common.table")} icon={RiTable2} disabled={disabled || state.table} onClick={() => insertTable(editor)} />
+    <ToolButton label={tr("richTextEditor.divider")} icon={RiSeparator} disabled={disabled} onClick={() => editor.chain().focus().setHorizontalRule().run()} />
     {blocks.length ? <DropdownMenu>
-      <Tooltip><TooltipTrigger render={<DropdownMenuTrigger disabled={disabled} render={<Button ref={blockButton} type="button" variant="ghost" size="sm" aria-label="Insert block"
+      <Tooltip><TooltipTrigger render={<DropdownMenuTrigger disabled={disabled} render={<Button ref={blockButton} type="button" variant="ghost" size="sm" aria-label={tr("richTextEditor.insertBlock")}
         onMouseDown={(event) => event.preventDefault()} className="xe:shrink-0 xe:gap-1 xe:px-2 xe:font-normal xe:text-muted-foreground xe:hover:text-foreground" />} />}>
-        <RiAddLine className="xe:size-4" />Block<RiArrowDownSLine className="xe:size-3.5" /></TooltipTrigger><TooltipContent>Insert a block</TooltipContent></Tooltip>
+        <RiAddLine className="xe:size-4" />{tr("richTextEditor.block")}<RiArrowDownSLine className="xe:size-3.5" /></TooltipTrigger><TooltipContent>{tr("richTextEditor.insertABlock")}</TooltipContent></Tooltip>
       <DropdownMenuContent align="start" className="xe:w-56" finalFocus={false}>
         <DropdownMenuGroup>{blocks.map((block) => <DropdownMenuItem key={block.slug} onClick={() => onBlock(block)}><RiPuzzle2Line />{block.labels.singular}</DropdownMenuItem>)}</DropdownMenuGroup>
       </DropdownMenuContent>
     </DropdownMenu> : null}
     <div className="xe:ml-auto xe:flex xe:shrink-0 xe:items-center xe:gap-0.5 xe:pl-2">
-      <ToolButton label="Undo" shortcut="⌘Z" icon={RiArrowGoBackLine} disabled={disabled || !state.undo} onClick={() => editor.chain().focus().undo().run()} />
-      <ToolButton label="Redo" shortcut="⌘⇧Z" icon={RiArrowGoForwardLine} disabled={disabled || !state.redo} onClick={() => editor.chain().focus().redo().run()} />
+      <ToolButton label={tr("richTextEditor.undo")} shortcut="⌘Z" icon={RiArrowGoBackLine} disabled={disabled || !state.undo} onClick={() => editor.chain().focus().undo().run()} />
+      <ToolButton label={tr("richTextEditor.redo")} shortcut="⌘⇧Z" icon={RiArrowGoForwardLine} disabled={disabled || !state.redo} onClick={() => editor.chain().focus().redo().run()} />
     </div>
   </div>;
 }
@@ -276,6 +280,7 @@ function bubbleAnchor(editor: Editor, linking: boolean): { top: number; left: nu
  * evaluated twice during SSR ("Duplicate use of selection JSON ID cell").
  */
 function SelectionMenu({ editor, container, linking, setLinking }: { editor: Editor; container: HTMLElement; linking: boolean; setLinking(value: boolean): void }) {
+  const tr = useTranslation();
   const menuRef = useRef<HTMLDivElement>(null);
   const [anchor, setAnchor] = useState<{ top: number; left: number; bottom: number } | null>(null);
   const linkingRef = useRef(linking);
@@ -322,13 +327,13 @@ function SelectionMenu({ editor, container, linking, setLinking }: { editor: Edi
   const top = above ? anchor.top - size.height - 8 : anchor.bottom + 8;
   const left = Math.max(8, Math.min(anchor.left, window.innerWidth - size.width - 8));
 
-  return createPortal(<div ref={menuRef} role="toolbar" aria-label="Selection formatting" style={{ top, left, visibility: size.width ? "visible" : "hidden" }}
+  return createPortal(<div ref={menuRef} role="toolbar" aria-label={tr("richTextEditor.selectionFormatting")} style={{ top, left, visibility: size.width ? "visible" : "hidden" }}
     onMouseDown={(event) => { if (!(event.target instanceof HTMLInputElement)) event.preventDefault(); }}
     className="xe:fixed xe:z-50 xe:flex xe:items-center xe:gap-0.5 xe:rounded-lg xe:border xe:border-border xe:bg-popover xe:p-1 xe:text-popover-foreground xe:shadow-lg xe:animate-in xe:fade-in-0 xe:zoom-in-95 xe:duration-100">
     {linking ? <div className="xe:p-1"><LinkForm compact editor={editor} onDone={() => setLinking(false)} /></div> : <>
-      {MARKS.map((mark) => <ToolButton key={mark.name} label={mark.label} shortcut={mark.shortcut} icon={mark.icon} active={state.marks.includes(mark.name)} onClick={() => mark.run(editor)} />)}
+      {MARKS.map((mark) => <ToolButton key={mark.name} label={tr(mark.label)} shortcut={mark.shortcut} icon={mark.icon} active={state.marks.includes(mark.name)} onClick={() => mark.run(editor)} />)}
       <Separator orientation="vertical" className="xe:mx-0.5 xe:h-5" />
-      <ToolButton label={state.link ? "Edit link" : "Link"} icon={RiLink} active={state.link} onClick={() => setLinking(true)} />
+      <ToolButton label={state.link ? tr("richTextEditor.editLink") : tr("richTextEditor.link")} icon={RiLink} active={state.link} onClick={() => setLinking(true)} />
     </>}
   </div>, container);
 }
@@ -336,6 +341,7 @@ function SelectionMenu({ editor, container, linking, setLinking }: { editor: Edi
 /* ------------------------------------------------------------------ slash menu */
 
 function SlashMenu({ store, container }: { store: SlashMenuStore; container: HTMLElement }) {
+  const tr = useTranslation();
   const state = useSyncExternalStore(store.subscribe, store.get, store.get);
   const listRef = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
@@ -350,10 +356,10 @@ function SlashMenu({ store, container }: { store: SlashMenuStore; container: HTM
     : { bottom: window.innerHeight - state.rect.top + 6, left: Math.min(state.rect.left, window.innerWidth - 296) };
 
   let lastGroup = "";
-  return createPortal(<div role="listbox" aria-label="Insert block" ref={listRef} style={{ ...style, maxHeight: height }}
+  return createPortal(<div role="listbox" aria-label={tr("richTextEditor.insertBlock")} ref={listRef} style={{ ...style, maxHeight: height }}
     onMouseDown={(event) => event.preventDefault()}
     className="xe:fixed xe:z-50 xe:w-72 xe:overflow-y-auto xe:overscroll-contain xe:[scrollbar-width:thin] xe:rounded-lg xe:border xe:border-border xe:bg-popover xe:p-1 xe:text-popover-foreground xe:shadow-lg xe:animate-in xe:fade-in-0 xe:zoom-in-95 xe:duration-100">
-    {state.items.length === 0 ? <p className="xe:px-2 xe:py-6 xe:text-center xe:text-sm xe:text-muted-foreground">No matching blocks</p> :
+    {state.items.length === 0 ? <p className="xe:px-2 xe:py-6 xe:text-center xe:text-sm xe:text-muted-foreground">{tr("richTextEditor.noMatchingBlocks")}</p> :
       state.items.map((item, index) => {
         const heading = item.group !== lastGroup ? item.group : null;
         lastGroup = item.group;
@@ -381,6 +387,9 @@ const getEditorExtensions = () => (editorExtensions ??= [...richTextExtensions.f
 const NO_BLOCKS: ClientBlock[] = [];
 
 export function RichTextEditor(props: FieldInputProps) {
+  const tr = useTranslation();
+  const translateRef = useRef(tr);
+  translateRef.current = tr;
   const { collections } = useAdmin();
   const container = usePortalContainer();
   const disabled = props.disabled || props.field.admin.readOnly;
@@ -395,8 +404,8 @@ export function RichTextEditor(props: FieldInputProps) {
   const addBlockRef = useRef<(block: ClientBlock) => void>(() => {});
   const blocksRef = useRef(blocks);
   blocksRef.current = blocks;
-  const store = useMemo(() => new SlashMenuStore(() => slashItems(openImagesRef.current ? () => openImagesRef.current?.() : null, blocksRef.current, (block) => addBlockRef.current(block))), []);
-  const placeholder = props.field.admin.placeholder ?? "Start writing, or press / for blocks…";
+  const store = useMemo(() => new SlashMenuStore(() => slashItems(translateRef.current, openImagesRef.current ? () => openImagesRef.current?.() : null, blocksRef.current, (block) => addBlockRef.current(block))), []);
+  const placeholder = props.field.admin.placeholder ?? tr("richText.placeholder");
   const canvas = props.variant === "canvas";
   const contentClass = canvas ? "xe-prose xe-prose-lg xe:min-h-[50vh] xe:pt-6 xe:pb-24 xe:outline-none" : "xe-prose xe:min-h-72 xe:px-5 xe:py-4 xe:outline-none";
 

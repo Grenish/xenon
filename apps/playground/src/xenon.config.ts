@@ -61,15 +61,15 @@ const posts = defineCollection({
   url: (doc) => `/posts/${doc.slug}`,
   admin: { useAsTitle: "title", autosave: true },
   fields: {
-    title: text({ required: true, maxLength: 200 }),
-    excerpt: textarea(),
+    title: text({ localized: true, required: true, maxLength: 200 }),
+    excerpt: textarea({ localized: true }),
     category: select({ options: ["news", "guide", "release"], required: true }),
     tags: select({ options: ["typescript", "nextjs", "cms"], hasMany: true }),
     featured: boolean({ defaultValue: false }),
     readingTime: number({ integer: true, min: 0 }),
     // A custom admin input (#27): registered as "color-picker" in app/admin/[[...segments]]/page.tsx.
     accent: text({ pattern: /^#[0-9a-f]{6}$/i, admin: { component: "color-picker", position: "sidebar", description: "Accent color for this post's page." } }),
-    body: richText({ blocks: [callout, cta] }),
+    body: richText({ localized: true, blocks: [callout, cta] }),
     cover: media({ relationTo: "media" }),
     related: relation({ relationTo: "posts", hasMany: true }),
   },
@@ -139,6 +139,10 @@ export type Media = InferCollectionType<typeof mediaCollection>;
 
 const config = defineConfig({
   collections: [posts, pages, mediaCollection],
+  localization: {
+    defaultLocale: "en",
+    locales: [{ code: "en", label: "English" }, { code: "fr", label: "Français" }],
+  },
   // White-label branding (#27): the admin shows this name and logo instead of Xenon's.
   admin: { title: "Playground", logo: "/icon.svg" },
   // Config-transform plugins (#27): an SEO group on posts, a redirects table, and site-wide search.

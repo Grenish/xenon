@@ -1,3 +1,4 @@
+import { localeBoundary, type LocaleQuery } from "../locale-query";
 import { type SQL, sql } from "drizzle-orm";
 import type { FieldIndexType, FindArgs, Where, WhereOperators } from "../types";
 import { xenonDocuments as t } from "./schema";
@@ -44,6 +45,18 @@ function jsonPathExpr(src: SQL, parts: readonly string[]): SQL {
       : sql`(${expr} -> ${segment})`;
   }
   return expr;
+}
+
+function localizedExpr(src: SQL, boundary: string, key: string, query: LocaleQuery): SQL {
+  const value = jsonPathExpr(src, boundary.split("."));
+  const keys = sql.join(query.codes.map(code => sql`${code}::text`), sql`,`);
+  const choices = query.chain.map(code => sql`nullif(${jsonPathExpr(value, [code])}, 'null'::jsonb)`);
+  const legacy = query.chain.includes(query.defaultLocale) ? value : sql`null::jsonb`;
+  // CASE guards JSONB key deletion on pre-localization scalars.
+  const picked = sql`(case when jsonb_typeof(${value}) = 'object' then
+    case when (${value} - array[${keys}]) = '{}'::jsonb then coalesce(${sql.join(choices, sql`,`)}) else ${legacy} end
+    else ${legacy} end)`;
+  return key === boundary ? picked : jsonPathExpr(picked, key.slice(boundary.length + 1).split("."));
 }
 
 const and = (parts: SQL[]): SQL =>
@@ -215,6 +228,7 @@ export function compileWhere(
   where: Where | undefined,
   source: FindArgs["source"],
   indexedFields?: ReadonlyMap<string, FieldIndexType>,
+  localization?: LocaleQuery,
 ): SQL {
   if (!where) return TRUE;
   const src = sourceExpr(source);
@@ -222,7 +236,7 @@ export function compileWhere(
   for (const [key, value] of Object.entries(where)) {
     if (value === undefined) continue;
     if (key === "and" || key === "or") {
-      const nested = (value as Where[]).map((w) => compileWhere(w, source, indexedFields));
+      const nested = (value as Where[]).map((w) => compileWhere(w, source, indexedFields, localization));
       parts.push(key === "and" ? and(nested) : or(nested));
       continue;
     }
@@ -230,6 +244,11 @@ export function compileWhere(
     const system = Object.hasOwn(SYSTEM_COLUMNS, key) ? SYSTEM_COLUMNS[key] : undefined;
     if (system) {
       parts.push(and(columnOps(system.col, system.kind, ops)));
+      continue;
+    }
+    const boundary = localeBoundary(key, localization);
+    if (boundary && localization) {
+      parts.push(and(jsonOps(localizedExpr(src, boundary, key, localization), ops, null, undefined)));
       continue;
     }
     const pathParts = splitPath(key);
@@ -247,7 +266,7 @@ export function compileWhere(
 
 /* ---------------------------------- sort ---------------------------------- */
 
-export function compileOrderBy(sort: string | undefined, source: FindArgs["source"]): SQL {
+export function compileOrderBy(sort: string | undefined, source: FindArgs["source"], localization?: LocaleQuery): SQL {
   const raw = sort?.trim() || "-createdAt";
   const desc = raw.startsWith("-");
   const key = desc ? raw.slice(1) : raw;
@@ -260,7 +279,8 @@ export function compileOrderBy(sort: string | undefined, source: FindArgs["sourc
     return sql`(${system.col} is null) asc, ${col} ${dir}, ${tie}`;
   }
   const pathParts = splitPath(key);
-  const x = pathParts ? jsonPathExpr(sourceExpr(source), pathParts) : sql`null::jsonb`;
+  const boundary = localeBoundary(key, localization);
+  const x = boundary && localization ? localizedExpr(sourceExpr(source), boundary, key, localization) : pathParts ? jsonPathExpr(sourceExpr(source), pathParts) : sql`null::jsonb`;
   return sql`${jsonMissing(x)} asc,
     ${jsonNumberExpr(x)} ${dir},
     ${jsonTextExpr(x)} collate "C" ${dir},

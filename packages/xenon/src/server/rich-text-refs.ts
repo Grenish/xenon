@@ -21,6 +21,7 @@ const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "obj
 const isUploadCollection = (c: AnyCollection) => c.upload !== undefined && c.upload !== false;
 
 interface Refs {
+  rawLocales: boolean;
   /** Image node attrs to refresh, by media collection → id. */
   images: Map<string, Map<string, Attrs[]>>;
   /** Link mark attrs to refresh, by collection → id. */
@@ -53,11 +54,12 @@ export async function resolveRichTextRefs(
   container: { fields: FieldsMap },
   docs: readonly AnyDoc[],
   draft: boolean,
+  rawLocales = false,
 ): Promise<void> {
   if (!docs.length || !hasRichText(container.fields, rt.getCollection, new Set())) return;
   const uploads = rt.collections.filter(isUploadCollection);
   const defaultMedia = uploads.length === 1 ? uploads[0]!.slug : null;
-  const refs: Refs = { images: new Map(), links: new Map() };
+  const refs: Refs = { rawLocales, images: new Map(), links: new Map() };
   const seen = new Set<unknown>();
   for (const doc of docs) collectFields(container.fields, doc, refs, rt.getCollection, defaultMedia, seen);
   if (!refs.images.size && !refs.links.size) return;
@@ -154,7 +156,7 @@ function collectFields(
   seen.add(data);
   for (const [key, field] of Object.entries(fields as Record<string, Field>)) {
     const value = data[key];
-    if (value == null) continue;
+    if (value == null || (refs.rawLocales && field.localized)) continue;
     switch (field.type) {
       case "richText":
         if (isObject(value) && Array.isArray(value.content)) {

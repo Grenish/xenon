@@ -1,4 +1,6 @@
 "use client";
+import { AdminLanguageProvider } from "./language";
+import type { ClientLocalization } from "../shared/client-config";
 import type { RoleOption } from "../../core/roles";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { Toaster } from "../components/sonner";
@@ -40,6 +42,8 @@ function useBrandingHead(branding: AdminBranding | null) {
 }
 
 export interface AdminRootProps {
+  localization?: ClientLocalization;
+  translations?: Record<string, Record<string, string>>;
   theme: AdminTheme;
   basePath: string;
   apiPath: string;
@@ -88,7 +92,7 @@ function SignedIn({ basePath, apiPath, collections, globals, user, presenceToken
 }
 
 /** Root of the admin: scoped `.xenon-admin` element, theme, portals, toasts and runtime services. */
-export function AdminRoot({ theme, basePath, apiPath, action, router, collections, globals, user, presenceToken, presignedUploads, roles, apiKeys, auth, branding, components, ai, children }: AdminRootProps) {
+export function AdminRoot({ theme, basePath, apiPath, action, router, collections, globals, user, presenceToken, presignedUploads, roles, apiKeys, auth, branding, components, ai, localization, translations, children }: AdminRootProps) {
   const rootRef = useRef<HTMLDivElement | null>(null);
   const [portal, setPortal] = useState<HTMLElement | null>(null);
   const current = useAdminTheme(theme);
@@ -107,22 +111,25 @@ export function AdminRoot({ theme, basePath, apiPath, action, router, collection
   useBrandingHead(branding ?? null);
 
   const runtime = (
-    <AdminExtensionsProvider components={components} branding={branding}>
-    <AdminRuntimeProvider basePath={basePath} apiPath={apiPath} action={action} theme={theme} presignedUploads={presignedUploads} roles={roles} apiKeys={apiKeys} auth={auth}>
-      {user ? (
-        <SignedIn basePath={basePath} apiPath={apiPath} collections={collections} globals={globals} user={user} presenceToken={presenceToken} ai={ai}>
-          {children}
-        </SignedIn>
-      ) : (
-        children
-      )}
-    </AdminRuntimeProvider>
-    </AdminExtensionsProvider>
+    <AdminLanguageProvider root={rootRef} localization={localization} translations={translations}>
+      <AdminExtensionsProvider components={components} branding={branding}>
+        <AdminRuntimeProvider basePath={basePath} apiPath={apiPath} action={action} theme={theme} presignedUploads={presignedUploads} roles={roles} apiKeys={apiKeys} auth={auth}>
+          {user ? (
+            <SignedIn basePath={basePath} apiPath={apiPath} collections={collections} globals={globals} user={user} presenceToken={presenceToken} ai={ai}>
+              {children}
+            </SignedIn>
+          ) : (
+            children
+          )}
+        </AdminRuntimeProvider>
+      </AdminExtensionsProvider>
+    </AdminLanguageProvider>
   );
 
   return (
     <div
       ref={rootRef}
+      lang="en"
       data-theme={current}
       className={`xenon-admin${current === "dark" ? " dark" : ""} xe:min-h-dvh xe:bg-frame xe:text-foreground`}
     >

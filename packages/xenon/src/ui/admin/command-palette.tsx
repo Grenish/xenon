@@ -1,4 +1,5 @@
 "use client";
+import { useTranslation } from "./language";
 import {
   RiAddLine,
   RiArrowRightLine,
@@ -47,6 +48,7 @@ function useDebounced<T>(value: T, ms: number): T {
 
 /** ⌘K: jump anywhere, create documents, search content across collections. */
 export function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenChange(open: boolean): void }) {
+  const tr = useTranslation();
   const { basePath, collections, globals, user, services } = useAdmin();
   const { setTheme } = useAdminRuntime();
   const router = useAdminRouter();
@@ -70,31 +72,31 @@ export function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenCh
   };
 
   const staticItems = useMemo<Item[]>(() => {
-    const items: Item[] = [{ id: "nav:dashboard", group: "Go to", label: "Dashboard", icon: RiDashboardLine, run: go(adminRoutes.dashboard(basePath)) }];
+    const items: Item[] = [{ id: "nav:dashboard", group: tr("commandPalette.goTo"), label: tr("commandPalette.dashboard"), icon: RiDashboardLine, run: go(adminRoutes.dashboard(basePath)) }];
     for (const c of collections) {
-      items.push({ id: `nav:${c.slug}`, group: "Go to", label: c.labels.plural, icon: collectionIcon(c), run: go(adminRoutes.list(basePath, c.slug)) });
+      items.push({ id: `nav:${c.slug}`, group: tr("commandPalette.goTo"), label: c.labels.plural, icon: collectionIcon(c), run: go(adminRoutes.list(basePath, c.slug)) });
     }
     for (const g of globals) {
-      items.push({ id: `global:${g.slug}`, group: "Go to", label: g.label, icon: RiGlobalLine, run: go(adminRoutes.global(basePath, g.slug)) });
+      items.push({ id: `global:${g.slug}`, group: tr("commandPalette.goTo"), label: g.label, icon: RiGlobalLine, run: go(adminRoutes.global(basePath, g.slug)) });
     }
-    if (user.role === "admin") items.push({ id: "nav:users", group: "Go to", label: "Team", icon: RiTeamLine, run: go(adminRoutes.users(basePath)) });
-    items.push({ id: "nav:settings", group: "Go to", label: "Settings", icon: RiSettings3Line, run: go(adminRoutes.settings(basePath)) });
-    items.push({ id: "nav:appearance", group: "Go to", label: "Appearance settings", icon: RiPaletteLine, run: go(adminRoutes.settings(basePath, "appearance")) });
+    if (user.role === "admin") items.push({ id: "nav:users", group: tr("commandPalette.goTo"), label: tr("common.team"), icon: RiTeamLine, run: go(adminRoutes.users(basePath)) });
+    items.push({ id: "nav:settings", group: tr("commandPalette.goTo"), label: tr("common.settings"), icon: RiSettings3Line, run: go(adminRoutes.settings(basePath)) });
+    items.push({ id: "nav:appearance", group: tr("commandPalette.goTo"), label: tr("commandPalette.appearanceSettings"), icon: RiPaletteLine, run: go(adminRoutes.settings(basePath, "appearance")) });
     for (const c of collections) {
-      items.push({ id: `new:${c.slug}`, group: "Create", label: `New ${c.labels.singular.toLowerCase()}`, icon: RiAddLine, run: go(adminRoutes.create(basePath, c.slug)) });
+      items.push({ id: `new:${c.slug}`, group: tr("commandPalette.create"), label: tr("common.new", { value: c.labels.singular.toLowerCase() }), icon: RiAddLine, run: go(adminRoutes.create(basePath, c.slug)) });
     }
     const theme = (t: "light" | "dark" | "system") => () => {
       setTheme(t);
       onOpenChange(false);
     };
     items.push(
-      { id: "theme:light", group: "Appearance", label: "Light theme", icon: RiSunLine, run: theme("light") },
-      { id: "theme:dark", group: "Appearance", label: "Dark theme", icon: RiMoonLine, run: theme("dark") },
-      { id: "theme:system", group: "Appearance", label: "Match system theme", icon: RiComputerLine, run: theme("system") },
+      { id: "theme:light", group: tr("common.appearance"), label: tr("commandPalette.lightTheme"), icon: RiSunLine, run: theme("light") },
+      { id: "theme:dark", group: tr("common.appearance"), label: tr("commandPalette.darkTheme"), icon: RiMoonLine, run: theme("dark") },
+      { id: "theme:system", group: tr("common.appearance"), label: tr("commandPalette.matchSystemTheme"), icon: RiComputerLine, run: theme("system") },
     );
     return items;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [basePath, collections, globals, user.role]);
+  }, [basePath, collections, globals, user.role, tr]);
 
   useEffect(() => {
     if (debounced.length < 2) {
@@ -159,7 +161,7 @@ export function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenCh
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent showCloseButton={false} className="xe:top-[18%] xe:translate-y-0 xe:gap-0 xe:overflow-hidden xe:p-0 xe:sm:max-w-xl">
-        <DialogTitle className="xe:sr-only">Search and commands</DialogTitle>
+        <DialogTitle className="xe:sr-only">{tr("commandPalette.searchAndCommands")}</DialogTitle>
         <div className="xe:flex xe:items-center xe:gap-2.5 xe:border-b xe:border-border xe:px-4">
           {loading ? <Spinner className="xe:size-4 xe:text-muted-foreground" /> : <RiSearchLine className="xe:size-4 xe:text-muted-foreground" />}
           <input
@@ -167,9 +169,9 @@ export function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenCh
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={onKeyDown}
-            placeholder="Search content, pages and actions…"
+            placeholder={tr("commandPalette.searchContentPagesAndActions")}
             className="xe:h-12 xe:flex-1 xe:bg-transparent xe:text-[15px] xe:outline-none"
-            aria-label="Search"
+            aria-label={tr("common.search")}
             role="combobox"
             aria-expanded="true"
             aria-controls="xe-palette-list"
@@ -179,7 +181,7 @@ export function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenCh
         </div>
         <div ref={listRef} id="xe-palette-list" role="listbox" className="xe:max-h-[min(60vh,420px)] xe:overflow-y-auto xe:p-2">
           {items.length === 0 && (
-            <p className="xe:px-3 xe:py-10 xe:text-center xe:text-sm xe:text-muted-foreground">{loading ? "Searching…" : "No results. Try a different word."}</p>
+            <p className="xe:px-3 xe:py-10 xe:text-center xe:text-sm xe:text-muted-foreground">{loading ? tr("common.searching") : tr("commandPalette.noResultsTryADifferentWord")}</p>
           )}
           {items.map((item, index) => {
             const header = item.group !== lastGroup ? item.group : null;
@@ -211,8 +213,8 @@ export function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenCh
           })}
         </div>
         <div className="xe:flex xe:items-center xe:gap-4 xe:border-t xe:border-border xe:bg-muted/40 xe:px-4 xe:py-2 xe:text-xs xe:text-muted-foreground">
-          <span className="xe:flex xe:items-center xe:gap-1.5"><Kbd>↑</Kbd><Kbd>↓</Kbd> to move</span>
-          <span className="xe:flex xe:items-center xe:gap-1.5"><Kbd>↵</Kbd> to open</span>
+          <span className="xe:flex xe:items-center xe:gap-1.5"><Kbd>↑</Kbd><Kbd>↓</Kbd> {tr("commandPalette.toMove")}</span>
+          <span className="xe:flex xe:items-center xe:gap-1.5"><Kbd>↵</Kbd> {tr("commandPalette.toOpen")}</span>
         </div>
       </DialogContent>
     </Dialog>

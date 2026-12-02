@@ -1,6 +1,7 @@
 "use client";
 
 // Adapted from shadcn/ui (MIT), Base UI variant.
+import { useTranslation } from "../admin/language";
 import * as React from "react"
 import { Dialog as SheetPrimitive } from "@base-ui/react/dialog"
 import { cn } from "../lib/utils"
@@ -51,6 +52,7 @@ function SheetContent({
   side?: "top" | "right" | "bottom" | "left"
   showCloseButton?: boolean
 }) {
+  const tr = useTranslation();
   return (
     <SheetPortal>
       <SheetOverlay />
@@ -77,7 +79,7 @@ function SheetContent({
           >
             <RiCloseLine
             />
-            <span className="xe:sr-only">Close</span>
+            <span className="xe:sr-only">{tr("common.close")}</span>
           </SheetPrimitive.Close>
         )}
       </SheetPrimitive.Popup>

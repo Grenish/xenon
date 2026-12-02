@@ -1,4 +1,5 @@
 "use client";
+import { AdminLanguageSelect, useTranslation } from "./language";
 import {
   RiArrowLeftLine,
   RiErrorWarningLine,
@@ -41,13 +42,13 @@ export interface AuthScreenProps {
 }
 
 const PROVIDER_ERRORS: Record<string, string> = {
-  signup_disabled: "There's no account for that email yet. Ask an admin to add you to the team.",
-  account_not_linked: "That sign-in couldn't be linked to your account: its email isn't verified with the provider.",
-  access_denied: "Sign-in was cancelled.",
+  signup_disabled: "auth.signup_disabled",
+  account_not_linked: "auth.account_not_linked",
+  access_denied: "auth.access_denied",
 };
 
 function providerError(code: string): string {
-  return PROVIDER_ERRORS[code] ?? "Signing in with that provider didn't work. Please try again.";
+  return PROVIDER_ERRORS[code] ?? "auth.providerError";
 }
 
 const ProviderIcon = ({ id }: { id: string }) =>
@@ -55,6 +56,7 @@ const ProviderIcon = ({ id }: { id: string }) =>
 
 /** Sign-in (with providers and two-factor), first-run setup, forgot password, and reset / invite links. */
 export function AuthScreen({ mode, options, token, account, error: initialError }: AuthScreenProps) {
+  const tr = useTranslation();
   const [host, setHost] = useState("");
   useEffect(() => setHost(window.location.host), []);
   const branding = useAdminBranding();
@@ -71,7 +73,7 @@ export function AuthScreen({ mode, options, token, account, error: initialError 
       <PasswordSignIn
         providers={options?.providers ?? []}
         passwordReset={options?.passwordReset === true}
-        initialError={initialError ? providerError(initialError) : null}
+        initialError={initialError ? tr(providerError(initialError)) : null}
         onTwoFactor={() => setTwoFactor(true)}
       />
     );
@@ -84,12 +86,12 @@ export function AuthScreen({ mode, options, token, account, error: initialError 
         <BrandTile />
         <div className="xe:flex xe:flex-col xe:gap-3">
           <p className="xe:max-w-sm xe:text-[22px] xe:leading-[1.35] xe:font-medium xe:tracking-[-0.01em] xe:text-foreground">
-            Write, review and publish the content behind <span suppressHydrationWarning>{host || "your site"}</span>.
+            {tr("authScreen.writeReviewAndPublishTheContentBehind")} <span suppressHydrationWarning>{host || tr("authScreen.yourSite")}</span>.
           </p>
           {branding?.title ? (
             <p className="xe:text-sm xe:text-muted-foreground">{branding.title}</p>
           ) : (
-            <p className="xe:text-sm xe:text-muted-foreground">Xenon{XENON_VERSION === "dev" ? "" : ` ${XENON_VERSION}`} · content lives in your codebase, edits go live without a deploy.</p>
+            <p className="xe:text-sm xe:text-muted-foreground">Xenon{XENON_VERSION === "dev" ? "" : ` ${XENON_VERSION}`} {tr("authScreen.contentLivesInYourCodebaseEditsGoLiveWithoutA")}</p>
           )}
         </div>
       </aside>
@@ -99,7 +101,7 @@ export function AuthScreen({ mode, options, token, account, error: initialError 
         <header className="xe:flex xe:h-16 xe:items-center xe:px-6 xe:lg:hidden">
           <BrandWordmark />
         </header>
-        <main className="xe:mx-auto xe:flex xe:w-full xe:max-w-[23rem] xe:flex-1 xe:flex-col xe:justify-center xe:px-6 xe:pb-16 xe:lg:px-0">{body}</main>
+        <main className="xe:mx-auto xe:flex xe:w-full xe:max-w-[23rem] xe:flex-1 xe:flex-col xe:justify-center xe:px-6 xe:pb-16 xe:lg:px-0">{body}<AdminLanguageSelect /></main>
       </div>
     </div>
   );
@@ -126,12 +128,13 @@ function ErrorNote({ children }: { children: ReactNode }) {
 }
 
 function PasswordInput({ id, name, autoComplete, minLength, describedBy, autoFocus }: { id: string; name: string; autoComplete: string; minLength?: number; describedBy?: string; autoFocus?: boolean }) {
+  const tr = useTranslation();
   const [show, setShow] = useState(false);
   return (
     <InputGroup className="xe:h-10">
       <InputGroupInput id={id} name={name} type={show ? "text" : "password"} autoComplete={autoComplete} required minLength={minLength} aria-describedby={describedBy} autoFocus={autoFocus} />
       <InputGroupAddon align="inline-end">
-        <InputGroupButton size="icon-xs" aria-label={show ? "Hide password" : "Show password"} aria-pressed={show} onClick={() => setShow((v) => !v)}>
+        <InputGroupButton size="icon-xs" aria-label={show ? tr("authScreen.hidePassword") : tr("authScreen.showPassword")} aria-pressed={show} onClick={() => setShow((v) => !v)}>
           {show ? <RiEyeOffLine /> : <RiEyeLine />}
         </InputGroupButton>
       </InputGroupAddon>
@@ -157,6 +160,7 @@ function PasswordSignIn({ setup = false, providers = [], passwordReset = false, 
   initialError?: string | null;
   onTwoFactor: () => void;
 }) {
+  const tr = useTranslation();
   const { run, basePath } = useAdminRuntime();
   const signedIn = useSignedIn();
   const [error, setError] = useState<string | null>(initialError);
@@ -173,7 +177,7 @@ function PasswordSignIn({ setup = false, providers = [], passwordReset = false, 
       : await run<{ twoFactor: boolean }>({ type: "auth.login", email: get("email"), password: get("password") });
     if (!result.ok) {
       setPending(null);
-      setError(result.error.code === "INVALID_EMAIL_OR_PASSWORD" ? "That email and password don't match. Please try again." : result.error.message);
+      setError(result.error.code === "INVALID_EMAIL_OR_PASSWORD" ? tr("authScreen.thatEmailAndPasswordDonTMatchPleaseTryAgain") : result.error.message);
       return;
     }
     if (result.data && (result.data as { twoFactor?: boolean }).twoFactor) {
@@ -198,8 +202,8 @@ function PasswordSignIn({ setup = false, providers = [], passwordReset = false, 
 
   return (
     <>
-      <Heading title={setup ? "Set up your workspace" : "Sign in"}>
-        {setup ? "Create the first admin account. You can invite editors afterwards." : providers.length ? "Use your work account or the email and password your admin set up." : "Use the email and password your admin set up for you."}
+      <Heading title={setup ? tr("authScreen.setUpYourWorkspace") : tr("authScreen.signIn")}>
+        {setup ? tr("authScreen.createTheFirstAdminAccountYouCanInviteEditorsAfterwards") : providers.length ? tr("authScreen.useYourWorkAccountOrTheEmailAndPasswordYourAdmin") : tr("authScreen.useTheEmailAndPasswordYourAdminSetUpForYou")}
       </Heading>
       <div className="xe:flex xe:flex-col xe:gap-5">
         {error && <ErrorNote>{error}</ErrorNote>}
@@ -209,13 +213,13 @@ function PasswordSignIn({ setup = false, providers = [], passwordReset = false, 
               {providers.map((p) => (
                 <Button key={p.id} type="button" variant="outline" className="xe:h-10 xe:w-full" disabled={pending !== null} onClick={() => void withProvider(p.id)}>
                   {pending === p.id ? <Spinner className="xe:size-4" /> : <ProviderIcon id={p.id} />}
-                  Continue with {p.name}
+                  {tr("authScreen.continueWith")} {p.name}
                 </Button>
               ))}
             </div>
             <div className="xe:flex xe:items-center xe:gap-3 xe:text-xs xe:text-muted-foreground" aria-hidden="true">
               <span className="xe:h-px xe:flex-1 xe:bg-border" />
-              or
+              {tr("authScreen.or")}
               <span className="xe:h-px xe:flex-1 xe:bg-border" />
             </div>
           </>
@@ -223,29 +227,29 @@ function PasswordSignIn({ setup = false, providers = [], passwordReset = false, 
         <form method="post" onSubmit={onSubmit} className="xe:flex xe:flex-col xe:gap-5">
           {setup && (
             <Field>
-              <FieldLabel htmlFor="xe-name">Name</FieldLabel>
+              <FieldLabel htmlFor="xe-name">{tr("common.name")}</FieldLabel>
               <Input id="xe-name" name="name" autoComplete="name" required autoFocus className="xe:h-10" />
             </Field>
           )}
           <Field>
-            <FieldLabel htmlFor="xe-email">Email</FieldLabel>
+            <FieldLabel htmlFor="xe-email">{tr("common.email")}</FieldLabel>
             <Input id="xe-email" name="email" type="email" autoComplete="email" required autoFocus={!setup && providers.length === 0} className="xe:h-10" />
           </Field>
           <Field>
             <div className="xe:flex xe:items-center xe:justify-between">
-              <FieldLabel htmlFor="xe-password">Password</FieldLabel>
+              <FieldLabel htmlFor="xe-password">{tr("common.password")}</FieldLabel>
               {passwordReset && !setup && (
                 <AdminLink href={`${basePath}/forgot-password`} className="xe:text-sm xe:text-muted-foreground xe:underline-offset-4 xe:hover:text-foreground xe:hover:underline">
-                  Forgot password?
+                  {tr("authScreen.forgotPassword")}
                 </AdminLink>
               )}
             </div>
             <PasswordInput id="xe-password" name="password" autoComplete={setup ? "new-password" : "current-password"} minLength={setup ? 8 : undefined} describedBy={setup ? "xe-password-hint" : undefined} />
-            {setup && <FieldDescription id="xe-password-hint">At least 8 characters.</FieldDescription>}
+            {setup && <FieldDescription id="xe-password-hint">{tr("authScreen.atLeast8Characters")}</FieldDescription>}
           </Field>
           <Button type="submit" className="xe:mt-1 xe:h-10 xe:w-full" disabled={pending !== null}>
             {pending === "password" && <Spinner className="xe:size-4" />}
-            {pending === "password" ? (setup ? "Creating account…" : "Signing in…") : setup ? "Create admin account" : "Sign in"}
+            {pending === "password" ? (setup ? tr("authScreen.creatingAccount") : tr("authScreen.signingIn")) : setup ? tr("authScreen.createAdminAccount") : tr("authScreen.signIn")}
           </Button>
         </form>
       </div>
@@ -254,6 +258,7 @@ function PasswordSignIn({ setup = false, providers = [], passwordReset = false, 
 }
 
 function TwoFactorStep({ onBack }: { onBack: () => void }) {
+  const tr = useTranslation();
   const { run } = useAdminRuntime();
   const signedIn = useSignedIn();
   const [backup, setBackup] = useState(false);
@@ -269,7 +274,7 @@ function TwoFactorStep({ onBack }: { onBack: () => void }) {
     const result = await run({ type: "auth.verifyTwoFactor", code, method: backup ? "backup" : "totp", trustDevice: trust });
     if (!result.ok) {
       setPending(false);
-      setError(/expired|session/i.test(result.error.message) ? "This sign-in timed out. Go back and sign in again." : "That code didn't work. Check it and try again.");
+      setError(/expired|session/i.test(result.error.message) ? tr("authScreen.thisSignInTimedOutGoBackAndSignInAgain") : tr("authScreen.thatCodeDidnTWorkCheckItAndTryAgain"));
       return;
     }
     signedIn();
@@ -277,13 +282,13 @@ function TwoFactorStep({ onBack }: { onBack: () => void }) {
 
   return (
     <>
-      <Heading title="Two-factor authentication">
-        {backup ? "Enter one of the backup codes you saved when you turned on two-factor authentication." : "Enter the 6-digit code from your authenticator app."}
+      <Heading title={tr("common.twoFactorAuthentication")}>
+        {backup ? tr("authScreen.enterOneOfTheBackupCodesYouSavedWhenYouTurned") : tr("authScreen.enterThe6DigitCodeFromYourAuthenticatorApp")}
       </Heading>
       <form method="post" onSubmit={onSubmit} className="xe:flex xe:flex-col xe:gap-5">
         {error && <ErrorNote>{error}</ErrorNote>}
         <Field>
-          <FieldLabel htmlFor="xe-2fa-code">{backup ? "Backup code" : "Code"}</FieldLabel>
+          <FieldLabel htmlFor="xe-2fa-code">{backup ? tr("authScreen.backupCode") : tr("common.code")}</FieldLabel>
           <Input
             key={backup ? "backup" : "totp"}
             id="xe-2fa-code"
@@ -299,19 +304,19 @@ function TwoFactorStep({ onBack }: { onBack: () => void }) {
         </Field>
         <label className="xe:flex xe:items-center xe:gap-2 xe:text-sm">
           <Checkbox checked={trust} onCheckedChange={(v) => setTrust(v === true)} />
-          Trust this device for 30 days
+          {tr("authScreen.trustThisDeviceFor30Days")}
         </label>
         <Button type="submit" className="xe:h-10 xe:w-full" disabled={pending}>
           {pending && <Spinner className="xe:size-4" />}
-          Verify
+          {tr("authScreen.verify")}
         </Button>
         <div className="xe:flex xe:items-center xe:justify-between xe:text-sm">
           <button type="button" className="xe:text-muted-foreground xe:underline-offset-4 xe:hover:text-foreground xe:hover:underline" onClick={onBack}>
             <RiArrowLeftLine className="xe:mr-1 xe:inline xe:size-4" />
-            Back
+            {tr("authScreen.back")}
           </button>
           <button type="button" className="xe:text-muted-foreground xe:underline-offset-4 xe:hover:text-foreground xe:hover:underline" onClick={() => { setBackup((v) => !v); setError(null); }}>
-            {backup ? "Use your authenticator app" : "Use a backup code"}
+            {backup ? tr("authScreen.useYourAuthenticatorApp") : tr("authScreen.useABackupCode")}
           </button>
         </div>
       </form>
@@ -320,6 +325,7 @@ function TwoFactorStep({ onBack }: { onBack: () => void }) {
 }
 
 function ForgotPassword() {
+  const tr = useTranslation();
   const { run, basePath } = useAdminRuntime();
   const [sentTo, setSentTo] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -339,7 +345,7 @@ function ForgotPassword() {
   const back = (
     <AdminLink href={adminRoutes.login(basePath)} className="xe:text-sm xe:text-muted-foreground xe:underline-offset-4 xe:hover:text-foreground xe:hover:underline">
       <RiArrowLeftLine className="xe:mr-1 xe:inline xe:size-4" />
-      Back to sign in
+      {tr("authScreen.backToSignIn")}
     </AdminLink>
   );
 
@@ -347,8 +353,8 @@ function ForgotPassword() {
     return (
       <>
         <RiMailSendLine className="xe:mb-4 xe:size-8 xe:text-muted-foreground" aria-hidden="true" />
-        <Heading title="Check your email">
-          If {sentTo} belongs to an account, a link to choose a new password is on its way. It works for one hour.
+        <Heading title={tr("authScreen.checkYourEmail")}>
+          {tr("authScreen.if")} {sentTo} {tr("authScreen.belongsToAnAccountALinkToChooseANewPassword")}
         </Heading>
         {back}
       </>
@@ -356,16 +362,16 @@ function ForgotPassword() {
   }
   return (
     <>
-      <Heading title="Reset your password">Enter your email and we'll send you a link to choose a new password.</Heading>
+      <Heading title={tr("authScreen.resetYourPassword")}>{tr("authScreen.enterYourEmailAndWeLlSendYouALinkToChoose")}</Heading>
       <form method="post" onSubmit={onSubmit} className="xe:flex xe:flex-col xe:gap-5">
         {error && <ErrorNote>{error}</ErrorNote>}
         <Field>
-          <FieldLabel htmlFor="xe-forgot-email">Email</FieldLabel>
+          <FieldLabel htmlFor="xe-forgot-email">{tr("common.email")}</FieldLabel>
           <Input id="xe-forgot-email" name="email" type="email" autoComplete="email" required autoFocus className="xe:h-10" />
         </Field>
         <Button type="submit" className="xe:h-10 xe:w-full" disabled={pending}>
           {pending && <Spinner className="xe:size-4" />}
-          Send reset link
+          {tr("authScreen.sendResetLink")}
         </Button>
         {back}
       </form>
@@ -380,6 +386,7 @@ function ChoosePassword({ invite, token, account, canRequestNew, onTwoFactor }: 
   canRequestNew: boolean;
   onTwoFactor: () => void;
 }) {
+  const tr = useTranslation();
   const { run, basePath } = useAdminRuntime();
   const signedIn = useSignedIn();
   const [error, setError] = useState<string | null>(null);
@@ -389,16 +396,16 @@ function ChoosePassword({ invite, token, account, canRequestNew, onTwoFactor }: 
     return (
       <>
         <RiShieldKeyholeLine className="xe:mb-4 xe:size-8 xe:text-muted-foreground" aria-hidden="true" />
-        <Heading title="This link has expired">
+        <Heading title={tr("authScreen.thisLinkHasExpired")}>
           {invite
-            ? "Invite links work for 7 days and only once. Ask an admin to send you a new invite."
-            : "Reset links work for one hour and only once."}
+            ? tr("authScreen.inviteLinksWorkFor7DaysAndOnlyOnceAskAn")
+            : tr("authScreen.resetLinksWorkForOneHourAndOnlyOnce")}
         </Heading>
         <div className="xe:flex xe:gap-4 xe:text-sm">
           {!invite && canRequestNew && (
-            <AdminLink href={`${basePath}/forgot-password`} className="xe:font-medium xe:underline xe:underline-offset-4">Send a new link</AdminLink>
+            <AdminLink href={`${basePath}/forgot-password`} className="xe:font-medium xe:underline xe:underline-offset-4">{tr("authScreen.sendANewLink")}</AdminLink>
           )}
-          <AdminLink href={adminRoutes.login(basePath)} className="xe:text-muted-foreground xe:underline-offset-4 xe:hover:text-foreground xe:hover:underline">Back to sign in</AdminLink>
+          <AdminLink href={adminRoutes.login(basePath)} className="xe:text-muted-foreground xe:underline-offset-4 xe:hover:text-foreground xe:hover:underline">{tr("authScreen.backToSignIn")}</AdminLink>
         </div>
       </>
     );
@@ -408,7 +415,7 @@ function ChoosePassword({ invite, token, account, canRequestNew, onTwoFactor }: 
     e.preventDefault();
     const form = new FormData(e.currentTarget);
     const password = String(form.get("password") ?? "");
-    if (password !== String(form.get("confirm") ?? "")) return void setError("The two passwords don't match.");
+    if (password !== String(form.get("confirm") ?? "")) return void setError(tr("authScreen.theTwoPasswordsDonTMatch"));
     setPending(true);
     setError(null);
     const result = await run<{ twoFactor: boolean }>({ type: "auth.resetPassword", token, password });
@@ -427,25 +434,25 @@ function ChoosePassword({ invite, token, account, canRequestNew, onTwoFactor }: 
 
   return (
     <>
-      <Heading title={invite ? `Welcome${account.name ? `, ${account.name}` : ""}` : "Choose a new password"}>
-        {invite ? `Choose a password for ${account.email} to join the team.` : `For ${account.email}. You'll be signed in right after.`}
+      <Heading title={invite ? tr("authScreen.welcome", { value: account.name ? `, ${account.name}` : "" }) : tr("authScreen.chooseANewPassword")}>
+        {invite ? tr("authScreen.chooseAPasswordForToJoinTheTeam", { email: account.email }) : tr("authScreen.forYouLlBeSignedInRightAfter", { email: account.email })}
       </Heading>
       <form method="post" onSubmit={onSubmit} className="xe:flex xe:flex-col xe:gap-5">
         {error && <ErrorNote>{error}</ErrorNote>}
         {/* Lets password managers save the new password for the right account. */}
         <input type="email" name="username" value={account.email} autoComplete="username" readOnly hidden />
         <Field>
-          <FieldLabel htmlFor="xe-new-password">{invite ? "Password" : "New password"}</FieldLabel>
+          <FieldLabel htmlFor="xe-new-password">{invite ? tr("common.password") : tr("common.newPassword")}</FieldLabel>
           <PasswordInput id="xe-new-password" name="password" autoComplete="new-password" minLength={8} describedBy="xe-new-password-hint" autoFocus />
-          <FieldDescription id="xe-new-password-hint">At least 8 characters.</FieldDescription>
+          <FieldDescription id="xe-new-password-hint">{tr("authScreen.atLeast8Characters")}</FieldDescription>
         </Field>
         <Field>
-          <FieldLabel htmlFor="xe-confirm-password">Confirm password</FieldLabel>
+          <FieldLabel htmlFor="xe-confirm-password">{tr("authScreen.confirmPassword")}</FieldLabel>
           <PasswordInput id="xe-confirm-password" name="confirm" autoComplete="new-password" minLength={8} />
         </Field>
         <Button type="submit" className="xe:h-10 xe:w-full" disabled={pending}>
           {pending && <Spinner className="xe:size-4" />}
-          {invite ? "Join the team" : "Save password and sign in"}
+          {invite ? tr("authScreen.joinTheTeam") : tr("authScreen.savePasswordAndSignIn")}
         </Button>
       </form>
     </>

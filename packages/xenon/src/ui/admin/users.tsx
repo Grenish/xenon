@@ -1,4 +1,5 @@
 "use client";
+import { useTranslation } from "./language";
 import { RiDeleteBinLine, RiKeyLine, RiMailSendLine, RiMoreLine, RiShieldKeyholeLine, RiUserAddLine } from "@remixicon/react";
 import { type FormEvent, useState } from "react";
 import { toast } from "sonner";
@@ -32,7 +33,7 @@ import { Input } from "../components/input";
 import { Spinner } from "../components/spinner";
 import { useAdmin } from "../shared/admin-context";
 import type { AdminUserInfo } from "../shared/services";
-import { initials, timeAgo } from "./format";
+import { initials, useAdminDates } from "./format";
 import { useAdminRuntime } from "./runtime";
 
 type Role = AdminUserInfo["role"];
@@ -45,6 +46,8 @@ function withArticle(label: string): string {
 }
 
 export function UsersView({ users }: { users: TeamMember[] }) {
+  const { timeAgo } = useAdminDates();
+  const tr = useTranslation();
   const { user: me } = useAdmin();
   const { run, roles, auth } = useAdminRuntime();
   // With a mailer, new members get an email invite and choose their own password.
@@ -70,27 +73,27 @@ export function UsersView({ users }: { users: TeamMember[] }) {
       : await run({ type: "users.create", name, email, password: String(form.get("password")), role }, { refresh: true });
     setPending(false);
     if (!res.ok) return void toast.error(res.error.message);
-    toast.success(byEmail ? `Invite sent to ${email}.` : "Team member added. Share their password with them securely.");
+    toast.success(byEmail ? tr("users.inviteSentTo", { email }) : tr("users.teamMemberAddedShareTheirPasswordWithThemSecurely"));
     setInviteOpen(false);
   }
 
   async function resendInvite(u: TeamMember) {
     const res = await run({ type: "users.resendInvite", userId: u.id }, { refresh: true });
-    if (res.ok) toast.success(`New invite sent to ${u.email}.`);
+    if (res.ok) toast.success(tr("users.newInviteSentTo", { email: u.email }));
     else toast.error(res.error.message);
   }
 
   async function resetTwoFactor() {
     if (!resettingTwoFactor) return;
     const res = await run({ type: "users.resetTwoFactor", userId: resettingTwoFactor.id }, { refresh: true });
-    if (res.ok) toast.success(`Two-factor authentication is off for ${resettingTwoFactor.name || resettingTwoFactor.email}.`);
+    if (res.ok) toast.success(tr("users.twoFactorAuthenticationIsOffFor", { value: resettingTwoFactor.name || resettingTwoFactor.email }));
     else toast.error(res.error.message);
     setResettingTwoFactor(null);
   }
 
   async function changeRole(u: TeamMember, next: Role) {
     const res = await run({ type: "users.setRole", userId: u.id, role: next }, { refresh: true });
-    if (res.ok) toast.success(`${u.name || u.email} is now ${withArticle(roleLabel(next))}.`);
+    if (res.ok) toast.success(tr("users.isNow", { value: u.name || u.email, value2: withArticle(roleLabel(next)) }));
     else toast.error(res.error.message);
   }
 
@@ -102,14 +105,14 @@ export function UsersView({ users }: { users: TeamMember[] }) {
     const res = await run({ type: "users.setPassword", userId: passwordFor.id, password: String(form.get("password")) });
     setPending(false);
     if (!res.ok) return void toast.error(res.error.message);
-    toast.success("Password updated.");
+    toast.success(tr("users.passwordUpdated"));
     setPasswordFor(null);
   }
 
   async function remove() {
     if (!removing) return;
     const res = await run({ type: "users.remove", userId: removing.id }, { refresh: true });
-    if (res.ok) toast.success("Team member removed.");
+    if (res.ok) toast.success(tr("users.teamMemberRemoved"));
     else toast.error(res.error.message);
     setRemoving(null);
   }
@@ -118,13 +121,13 @@ export function UsersView({ users }: { users: TeamMember[] }) {
     <section className="xe:rounded-lg xe:border xe:border-border xe:bg-card">
       <header className="xe:flex xe:flex-wrap xe:items-start xe:justify-between xe:gap-4 xe:border-b xe:border-border xe:px-6 xe:py-5">
         <div className="xe:flex xe:flex-col xe:gap-1">
-          <h2 className="xe:text-[15px] xe:font-semibold">Team</h2>
+          <h2 className="xe:text-[15px] xe:font-semibold">{tr("common.team")}</h2>
           <p className="xe:text-sm xe:text-muted-foreground">
-            {users.length === 1 ? "1 person" : `${users.length} people`} can sign in. Admins manage the team; {roles.length > 2 ? "other roles" : "editors"} work on content.
+            {users.length === 1 ? tr("users.1Person") : tr("users.people", { length: users.length })} {tr("users.canSignInAdminsManageTheTeam")} {roles.length > 2 ? tr("users.otherRoles") : tr("users.editors")} {tr("users.workOnContent")}
           </p>
         </div>
         <Button onClick={() => setInviteOpen(true)}>
-          <RiUserAddLine data-icon="inline-start" /> Add member
+          <RiUserAddLine data-icon="inline-start" /> {tr("users.addMember")}
         </Button>
       </header>
 
@@ -136,23 +139,23 @@ export function UsersView({ users }: { users: TeamMember[] }) {
             </Avatar>
             <div className="xe:min-w-0 xe:flex-1">
               <p className="xe:truncate xe:font-medium">
-                {u.name || u.email} {u.id === me.id && <span className="xe:text-sm xe:font-normal xe:text-muted-foreground">(you)</span>}
+                {u.name || u.email} {u.id === me.id && <span className="xe:text-sm xe:font-normal xe:text-muted-foreground">{tr("users.you")}</span>}
               </p>
               <p className="xe:truncate xe:text-sm xe:text-muted-foreground">
-                {u.email} · {u.invited ? `invited ${timeAgo(u.createdAt)}` : `joined ${timeAgo(u.createdAt)}`}
+                {u.email} · {u.invited ? tr("users.invited", { value: timeAgo(u.createdAt) }) : tr("users.joined", { value: timeAgo(u.createdAt) })}
               </p>
             </div>
-            {u.invited ? <Badge variant="outline">Invite pending</Badge> : null}
-            {u.twoFactorEnabled ? <Badge variant="outline" title="Two-factor authentication is on">2FA</Badge> : null}
+            {u.invited ? <Badge variant="outline">{tr("users.invitePending")}</Badge> : null}
+            {u.twoFactorEnabled ? <Badge variant="outline" title={tr("common.twoFactorAuthenticationIsOn")}>{tr("users.2fa")}</Badge> : null}
             <Badge variant={u.role === "admin" ? "outline" : "secondary"}>{roleLabel(u.role)}</Badge>
             {u.id !== me.id && (
               <DropdownMenu>
-                <DropdownMenuTrigger render={<Button variant="ghost" size="icon" aria-label={`Options for ${u.email}`} />}>
+                <DropdownMenuTrigger render={<Button variant="ghost" size="icon" aria-label={tr("users.optionsFor", { email: u.email })} />}>
                   <RiMoreLine />
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end" className="xe:w-56">
                   <DropdownMenuGroup>
-                    <DropdownMenuLabel>Role</DropdownMenuLabel>
+                    <DropdownMenuLabel>{tr("common.role")}</DropdownMenuLabel>
                     <DropdownMenuRadioGroup value={u.role} onValueChange={(v) => changeRole(u, v as Role)}>
                       {roles.map((r) => (
                         <DropdownMenuRadioItem key={r.id} value={r.id}>{r.label}</DropdownMenuRadioItem>
@@ -162,19 +165,19 @@ export function UsersView({ users }: { users: TeamMember[] }) {
                   <DropdownMenuSeparator />
                   {u.invited && auth.email ? (
                     <DropdownMenuItem onClick={() => void resendInvite(u)}>
-                      <RiMailSendLine /> Resend invite
+                      <RiMailSendLine /> {tr("users.resendInvite")}
                     </DropdownMenuItem>
                   ) : null}
                   <DropdownMenuItem onClick={() => setPasswordFor(u)}>
-                    <RiKeyLine /> Set new password
+                    <RiKeyLine /> {tr("users.setNewPassword")}
                   </DropdownMenuItem>
                   {u.twoFactorEnabled ? (
                     <DropdownMenuItem onClick={() => setResettingTwoFactor(u)}>
-                      <RiShieldKeyholeLine /> Reset two-factor
+                      <RiShieldKeyholeLine /> {tr("users.resetTwoFactor")}
                     </DropdownMenuItem>
                   ) : null}
                   <DropdownMenuItem variant="destructive" onClick={() => setRemoving(u)}>
-                    <RiDeleteBinLine /> Remove from team
+                    <RiDeleteBinLine /> {tr("users.removeFromTeam")}
                   </DropdownMenuItem>
                 </DropdownMenuContent>
               </DropdownMenu>
@@ -187,29 +190,29 @@ export function UsersView({ users }: { users: TeamMember[] }) {
         <DialogContent className="xe:sm:max-w-md">
           <form method="post" onSubmit={create}>
             <DialogHeader>
-              <DialogTitle>{byEmail ? "Invite a team member" : "Add a team member"}</DialogTitle>
+              <DialogTitle>{byEmail ? tr("users.inviteATeamMember") : tr("users.addATeamMember")}</DialogTitle>
               <DialogDescription>
-                {byEmail ? "They'll get an email with a link to choose their password. It works for 7 days." : "They can sign in right away with the email and password you set."}
+                {byEmail ? tr("users.theyLlGetAnEmailWithALinkToChooseTheirPassword") : tr("users.theyCanSignInRightAwayWithTheEmailAndPassword")}
               </DialogDescription>
             </DialogHeader>
             <FieldGroup className="xe:py-5">
               <Field>
-                <FieldLabel htmlFor="xe-u-name">Name</FieldLabel>
+                <FieldLabel htmlFor="xe-u-name">{tr("common.name")}</FieldLabel>
                 <Input id="xe-u-name" name="name" required autoFocus />
               </Field>
               <Field>
-                <FieldLabel htmlFor="xe-u-email">Email</FieldLabel>
+                <FieldLabel htmlFor="xe-u-email">{tr("common.email")}</FieldLabel>
                 <Input id="xe-u-email" name="email" type="email" required />
               </Field>
               {byEmail ? null : (
                 <Field>
-                  <FieldLabel htmlFor="xe-u-password">Temporary password</FieldLabel>
+                  <FieldLabel htmlFor="xe-u-password">{tr("users.temporaryPassword")}</FieldLabel>
                   <Input id="xe-u-password" name="password" type="text" minLength={8} required autoComplete="off" />
-                  <FieldDescription>At least 8 characters. They can change it from their account page.</FieldDescription>
+                  <FieldDescription>{tr("users.atLeast8CharactersTheyCanChangeItFromTheirAccount")}</FieldDescription>
                 </Field>
               )}
               <Field>
-                <FieldLabel>Role</FieldLabel>
+                <FieldLabel>{tr("common.role")}</FieldLabel>
                 <div className="xe:grid xe:grid-cols-2 xe:gap-2" role="radiogroup">
                   {inviteRoles.map((r) => (
                     <button
@@ -232,16 +235,16 @@ export function UsersView({ users }: { users: TeamMember[] }) {
                   className="xe:self-start xe:text-sm xe:text-muted-foreground xe:underline-offset-4 xe:hover:text-foreground xe:hover:underline"
                   onClick={() => setByEmail((v) => !v)}
                 >
-                  {byEmail ? "Set a temporary password instead" : "Send an email invite instead"}
+                  {byEmail ? tr("users.setATemporaryPasswordInstead") : tr("users.sendAnEmailInviteInstead")}
                 </button>
               ) : null}
             </FieldGroup>
             <DialogFooter>
               <Button type="button" variant="outline" onClick={() => setInviteOpen(false)}>
-                Cancel
+                {tr("common.cancel")}
               </Button>
               <Button type="submit" disabled={pending}>
-                {pending && <Spinner className="xe:size-4" />} {byEmail ? "Send invite" : "Add member"}
+                {pending && <Spinner className="xe:size-4" />} {byEmail ? tr("users.sendInvite") : tr("users.addMember")}
               </Button>
             </DialogFooter>
           </form>
@@ -252,21 +255,21 @@ export function UsersView({ users }: { users: TeamMember[] }) {
         <DialogContent className="xe:sm:max-w-md">
           <form method="post" onSubmit={setPassword}>
             <DialogHeader>
-              <DialogTitle>Set a new password</DialogTitle>
-              <DialogDescription>For {passwordFor?.email}.</DialogDescription>
+              <DialogTitle>{tr("users.setANewPassword")}</DialogTitle>
+              <DialogDescription>{tr("users.for")} {passwordFor?.email}.</DialogDescription>
             </DialogHeader>
             <FieldGroup className="xe:py-5">
               <Field>
-                <FieldLabel htmlFor="xe-u-newpass">New password</FieldLabel>
+                <FieldLabel htmlFor="xe-u-newpass">{tr("common.newPassword")}</FieldLabel>
                 <Input id="xe-u-newpass" name="password" type="text" minLength={8} required autoFocus autoComplete="off" />
               </Field>
             </FieldGroup>
             <DialogFooter>
               <Button type="button" variant="outline" onClick={() => setPasswordFor(null)}>
-                Cancel
+                {tr("common.cancel")}
               </Button>
               <Button type="submit" disabled={pending}>
-                Save password
+                {tr("users.savePassword")}
               </Button>
             </DialogFooter>
           </form>
@@ -276,15 +279,15 @@ export function UsersView({ users }: { users: TeamMember[] }) {
       <AlertDialog open={!!resettingTwoFactor} onOpenChange={(o) => !o && setResettingTwoFactor(null)}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Reset two-factor for {resettingTwoFactor?.name || resettingTwoFactor?.email}?</AlertDialogTitle>
+            <AlertDialogTitle>{tr("users.resetTwoFactorFor")} {resettingTwoFactor?.name || resettingTwoFactor?.email}?</AlertDialogTitle>
             <AlertDialogDescription>
-              Use this when they've lost their authenticator and backup codes. They'll sign in with their password only until they set it up again.
+              {tr("users.useThisWhenTheyVeLostTheirAuthenticatorAndBackupCodesTheyLl")}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogCancel>{tr("common.cancel")}</AlertDialogCancel>
             <AlertDialogAction variant="destructive" onClick={resetTwoFactor}>
-              Reset two-factor
+              {tr("users.resetTwoFactor")}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
@@ -293,13 +296,13 @@ export function UsersView({ users }: { users: TeamMember[] }) {
       <AlertDialog open={!!removing} onOpenChange={(o) => !o && setRemoving(null)}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Remove {removing?.name || removing?.email}?</AlertDialogTitle>
-            <AlertDialogDescription>They'll lose access immediately. Their content stays.</AlertDialogDescription>
+            <AlertDialogTitle>{tr("users.remove")} {removing?.name || removing?.email}?</AlertDialogTitle>
+            <AlertDialogDescription>{tr("users.theyLlLoseAccessImmediatelyTheirContentStays")}</AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogCancel>{tr("common.cancel")}</AlertDialogCancel>
             <AlertDialogAction variant="destructive" onClick={remove}>
-              Remove
+              {tr("users.remove")}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

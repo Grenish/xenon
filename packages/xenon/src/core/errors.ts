@@ -1,5 +1,9 @@
 import type { ValidationIssue } from "./validation";
 
+export class XenonConfigError extends Error {
+  override name = "XenonConfigError";
+}
+
 export type XenonErrorCode =
   | "BAD_REQUEST"
   | "UNAUTHORIZED"

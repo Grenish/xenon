@@ -239,15 +239,19 @@ function publicUrl(collection: AnyCollection, doc: Record<string, unknown>): str
   }
 }
 
+function editorLocales(config: XenonConfig) {
+  return config.localization ? { locale: "all", fallbackLocale: false } as const : {};
+}
+
 export async function loadAdminDoc(xenon: XenonInstance, config: XenonConfig, collection: string, id: string, user: XenonUser) {
-  const doc = await xenon.findById({ collection, id, draft: true, user, overrideAccess: false });
+  const doc = await xenon.findById({ ...editorLocales(config), collection, id, draft: true, user, overrideAccess: false });
   if (!doc) return null;
   const record = (await config.db?.findById(collection, id)) ?? null;
   return toAdminDoc(doc as Record<string, unknown>, record);
 }
 
 export async function loadAdminGlobal(xenon: XenonInstance, config: XenonConfig, slug: string, user: XenonUser) {
-  const doc = await xenon.getGlobal({ slug, draft: true, user, overrideAccess: false });
+  const doc = await xenon.getGlobal({ ...editorLocales(config), slug, draft: true, user, overrideAccess: false });
   if (!doc) return null;
   const record = config.db ? await findGlobalRecord(config.db, slug) : null;
   return toAdminDoc(doc as Record<string, unknown>, record);
@@ -546,12 +550,12 @@ export async function dispatchAdminActionWithHeaders(
         collectionOf(input.collection);
         const doc = input.id
           ? await xenon.update({
-              ...ctx, collection: input.collection, id: input.id, data: input.data as never, draft: input.draft,
+              ...ctx, ...editorLocales(config), collection: input.collection, id: input.id, data: input.data as never, draft: input.draft,
               expectedUpdatedAt: typeof input.expectedUpdatedAt === "string" ? input.expectedUpdatedAt : undefined,
               autosave: input.autosave === true,
               ...slugInput(input.slug),
             })
-          : await xenon.create({ ...ctx, collection: input.collection, data: input.data as never, draft: input.draft, ...slugInput(input.slug) });
+          : await xenon.create({ ...ctx, ...editorLocales(config), collection: input.collection, data: input.data as never, draft: input.draft, ...slugInput(input.slug) });
         const id = (doc as { id: string }).id;
         return { result: ok(await loadAdminDoc(xenon, config, input.collection, id, user)), headers: responseHeaders };
       }
@@ -588,7 +592,7 @@ export async function dispatchAdminActionWithHeaders(
       case "doc.versions": {
         collectionOf(input.collection);
         const page = typeof input.page === "number" && Number.isInteger(input.page) && input.page > 0 ? input.page : 1;
-        const result = await xenon.findVersions({ ...ctx, collection: input.collection, id: input.id, page, limit: 20 });
+        const result = await xenon.findVersions({ ...ctx, ...editorLocales(config), collection: input.collection, id: input.id, page, limit: 20 });
         const data: AdminVersionPage = {
           docs: result.docs.map((v) => {
             const { id: _id, slug: _slug, status: _status, createdAt: _createdAt, updatedAt: _updatedAt, ...fields } = v.doc as Record<string, unknown>;
@@ -687,7 +691,7 @@ export async function dispatchAdminActionWithHeaders(
       case "global.save": {
         if (!getGlobal(config, input.slug)) throw new XenonError("NOT_FOUND", `Unknown global "${input.slug}".`);
         await xenon.updateGlobal({
-          ...ctx,
+          ...ctx, ...editorLocales(config),
           slug: input.slug,
           data: input.data as never,
           draft: input.draft,

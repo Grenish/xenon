@@ -1,3 +1,5 @@
+import { XenonConfigError } from "./errors";
+import { validateLocalization } from "./localization";
 import type { AnyGlobal } from "./global";
 import { validateGlobalsConfig } from "./global";
 import type { AnyBlock, AnyCollection, Field, XenonAuthConfig, XenonConfig, XenonConfigInput } from "./types";
@@ -9,9 +11,7 @@ import { CONDITION_OPERATORS } from "./condition";
 import { COLLECTION_HOOK_NAMES, FIELD_HOOK_NAMES } from "./hooks";
 import { isJsonValue, selectOptionValues, validateFieldValue } from "./validation";
 
-export class XenonConfigError extends Error {
-  override name = "XenonConfigError";
-}
+export { XenonConfigError } from "./errors";
 
 const SLUG_RE = /^[a-z][a-z0-9-]*$/;
 const RESERVED_KEYS = new Set<string>(SYSTEM_KEYS);
@@ -339,6 +339,7 @@ export function defineConfig<
   }
   for (const c of config.collections) validateCollection(c, bySlug);
   validateGlobalsConfig(config.globals, bySlug, validateFields, (msg) => new XenonConfigError(msg));
+  validateLocalization(config);
   validateRoles(config.auth?.roles);
   validateAiConfig(config.ai);
   validateOpenApiConfig(config.openapi);

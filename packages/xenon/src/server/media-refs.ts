@@ -3,6 +3,8 @@
  * for usages of an upload document across `media`, `relation` (pointing at the upload collection),
  * and `richText` nodes (`attrs.mediaId === id`), including inside `group`, `array`, and `blocks`.
  */
+import { localesOf, projectLocales, storageFields, type Locales } from "../core/localization";
+import { localeQuery } from "../adapters/locale-query";
 import type { DatabaseAdapter, DocumentRecord, Where } from "../adapters/types";
 import { isXenonError, XenonError } from "../core/errors";
 import type { AnyGlobal } from "../core/global";
@@ -147,8 +149,8 @@ export function collectMediaFieldPaths(
   }
 }
 
-function docDisplayTitle(collection: AnyCollection, record: DocumentRecord): string {
-  const source = record.draftData ?? record.data;
+function docDisplayTitle(collection: AnyCollection, record: DocumentRecord, loc?: Locales): string {
+  const source = projectLocales(collection.fields, record.draftData ?? record.data, loc, {});
   const key = collection.admin?.useAsTitle ?? Object.entries(collection.fields).find(([, f]) => f.type === "text")?.[0];
   const raw = key ? source[key] : undefined;
   if (typeof raw === "string" && raw.trim()) return raw.trim();
@@ -161,11 +163,17 @@ function recordMatchFields(
   record: DocumentRecord,
   targetCollection: string,
   targetId: string,
+  loc?: Locales,
 ): string[] {
   const matched = new Set<string>();
-  collectMediaFieldPaths(fields, record.data, targetCollection, targetId, matched);
-  if (record.draftData) {
-    collectMediaFieldPaths(fields, record.draftData, targetCollection, targetId, matched);
+  const translated = loc && storageFields(fields, loc) !== fields;
+  for (const source of [record.data, record.draftData]) {
+    if (!source) continue;
+    if (translated) {
+      for (const { code } of loc.locales) {
+        collectMediaFieldPaths(fields, projectLocales(fields, source, loc, { locale: code, fallbackLocale: false }), targetCollection, targetId, matched);
+      }
+    } else collectMediaFieldPaths(fields, source, targetCollection, targetId, matched);
   }
   return [...matched];
 }
@@ -219,6 +227,7 @@ export async function findMediaReferences(rt: FindMediaReferencesRuntime): Promi
       ? Math.min(MAX_REFERENCE_LIMIT, Math.max(1, Math.floor(options.limit)))
       : DEFAULT_REFERENCE_LIMIT;
 
+  const loc = localesOf(config.localization);
   const references: MediaReference[] = [];
   let total = 0;
 
@@ -233,6 +242,7 @@ export async function findMediaReferences(rt: FindMediaReferencesRuntime): Promi
         collection: col.slug,
         source: "draft",
         where: access.where,
+        localization: localeQuery(col.fields, loc, options),
         limit: PAGE_SIZE,
         page,
         trash: "exclude",
@@ -240,7 +250,7 @@ export async function findMediaReferences(rt: FindMediaReferencesRuntime): Promi
       for (const record of res.docs) {
         // An upload document never counts as referencing itself via upload metadata.
         if (col.slug === collection.slug && record.id === id) continue;
-        const fields = recordMatchFields(col.fields, record, collection.slug, id);
+        const fields = recordMatchFields(col.fields, record, collection.slug, id, loc);
         if (!fields.length) continue;
         total++;
         if (references.length < limit) {
@@ -249,7 +259,7 @@ export async function findMediaReferences(rt: FindMediaReferencesRuntime): Promi
             collection: col.slug,
             collectionLabel: col.labels?.plural ?? col.slug,
             id: record.id,
-            title: docDisplayTitle(col, record),
+            title: docDisplayTitle(col, record, loc),
             status: record.status,
             fields,
           });
@@ -267,7 +277,7 @@ export async function findMediaReferences(rt: FindMediaReferencesRuntime): Promi
 
     const record = await findGlobalRecord(db, global.slug);
     if (!record) continue;
-    const fields = recordMatchFields(global.fields, record, collection.slug, id);
+    const fields = recordMatchFields(global.fields, record, collection.slug, id, loc);
     if (!fields.length) continue;
     total++;
     if (references.length < limit) {

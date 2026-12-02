@@ -1,6 +1,7 @@
 "use client";
 
 // Adapted from shadcn/ui (MIT), Base UI variant.
+import { useTranslation } from "../admin/language";
 import * as React from "react"
 import { Dialog as DialogPrimitive } from "@base-ui/react/dialog"
 import { cn } from "../lib/utils"
@@ -52,6 +53,7 @@ function DialogContent({
 }: DialogPrimitive.Popup.Props & {
   showCloseButton?: boolean
 }) {
+  const tr = useTranslation();
   return (
     <DialogPortal>
       <DialogOverlay />
@@ -77,7 +79,7 @@ function DialogContent({
           >
             <RiCloseLine
             />
-            <span className="xe:sr-only">Close</span>
+            <span className="xe:sr-only">{tr("common.close")}</span>
           </DialogPrimitive.Close>
         )}
       </DialogPrimitive.Popup>
@@ -103,6 +105,7 @@ function DialogFooter({
 }: React.ComponentProps<"div"> & {
   showCloseButton?: boolean
 }) {
+  const tr = useTranslation();
   return (
     <div
       data-slot="dialog-footer"
@@ -115,7 +118,7 @@ function DialogFooter({
       {children}
       {showCloseButton && (
         <DialogPrimitive.Close render={<Button variant="outline" />}>
-          Close
+          {tr("common.close")}
         </DialogPrimitive.Close>
       )}
     </div>

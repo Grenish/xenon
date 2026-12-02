@@ -1,4 +1,5 @@
 import type { Field, FieldsMap } from "./types";
+import { optionalTranslation } from "./localization";
 import { containerDefault } from "./validation";
 
 function clone<T>(v: T): T {
@@ -9,6 +10,7 @@ const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "obj
 
 function readValue(field: Field, value: unknown): unknown {
   if (value === undefined || value === null) {
+    if (optionalTranslation(field)) return value;
     if (field.defaultValue !== undefined) value = clone(field.defaultValue);
     else {
       const empty = containerDefault(field);
@@ -82,14 +84,14 @@ export function pruneToFields(fields: FieldsMap, data: Record<string, unknown>, 
 /**
  * Applies a partial update to stored data. Top-level keys and `group` fields merge (recursively), so
  * `{ seo: { noIndex: true } }` keeps `seo.title`; `null` clears a value (a group reset to its
- * defaults). `array`, `blocks` and `json` values are replaced wholesale.
+ * defaults). Translation maps, `array`, `blocks` and `json` values are replaced wholesale.
  */
 export function mergeUpdate(fields: FieldsMap, stored: Record<string, unknown>, patch: Record<string, unknown>): Record<string, unknown> {
   const out: Record<string, unknown> = { ...stored };
   for (const [key, value] of Object.entries(patch)) {
     const field = Object.hasOwn(fields, key) ? (fields as Record<string, Field>)[key] : undefined;
     const current = out[key];
-    out[key] = field?.type === "group" && isRecord(value) && isRecord(current) ? mergeUpdate(field.fields, current, value) : value;
+    out[key] = field?.type === "group" && !field.localized && isRecord(value) && isRecord(current) ? mergeUpdate(field.fields, current, value) : value;
   }
   return out;
 }

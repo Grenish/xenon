@@ -17,13 +17,13 @@ export interface ListFilter {
 export const MAX_LIST_FILTERS = 10;
 
 export const FILTER_OP_LABEL: Record<FilterOp, string> = {
-  contains: "contains",
-  equals: "is",
-  not_equals: "is not",
-  gt: "is after",
-  lt: "is before",
-  exists: "is set",
-  not_exists: "is empty",
+  contains: "filters.contains",
+  equals: "filters.equals",
+  not_equals: "filters.not_equals",
+  gt: "filters.gt",
+  lt: "filters.lt",
+  exists: "filters.exists",
+  not_exists: "filters.not_exists",
 };
 
 /** Operators offered for a field, or `[]` when it can't be filtered from the list. */

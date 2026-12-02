@@ -1,4 +1,5 @@
 "use client";
+import { AdminLanguageSelect, useTranslation } from "./language";
 import {
   RiCheckLine,
   RiComputerLine,
@@ -41,7 +42,7 @@ import {
   type SettingsTab,
 } from "../shared/services";
 import { AuditLogView } from "./audit-log";
-import { formatDate, initials, timeAgo } from "./format";
+import { initials, useAdminDates } from "./format";
 import { type AdminTheme, useAdminRuntime, useRoleLabel } from "./runtime";
 import type { ApiKeyInfo } from "../../server/types";
 import { ApiKeysView } from "./api-keys";
@@ -52,12 +53,12 @@ import { WebhooksView } from "./webhooks";
 type Icon = ComponentType<{ className?: string }>;
 
 const TABS: { id: SettingsTab; label: string; icon: Icon; adminOnly?: boolean; needsApiKeys?: boolean }[] = [
-  { id: "profile", label: "Profile & security", icon: RiUserLine },
-  { id: "appearance", label: "Appearance", icon: RiPaletteLine },
-  { id: "team", label: "Team", icon: RiTeamLine, adminOnly: true },
-  { id: "api-keys", label: "API keys", icon: RiKey2Line, adminOnly: true, needsApiKeys: true },
-  { id: "webhooks", label: "Webhooks", icon: RiWebhookLine, adminOnly: true },
-  { id: "audit", label: "Audit log", icon: RiHistoryLine, adminOnly: true },
+  { id: "profile", label: "shell.profileSecurity", icon: RiUserLine },
+  { id: "appearance", label: "common.appearance", icon: RiPaletteLine },
+  { id: "team", label: "common.team", icon: RiTeamLine, adminOnly: true },
+  { id: "api-keys", label: "apiKeys.apiKeys", icon: RiKey2Line, adminOnly: true, needsApiKeys: true },
+  { id: "webhooks", label: "webhooks.webhooks", icon: RiWebhookLine, adminOnly: true },
+  { id: "audit", label: "auditLog.auditLog", icon: RiHistoryLine, adminOnly: true },
 ];
 
 export function SettingsView({
@@ -77,6 +78,7 @@ export function SettingsView({
   webhookDeliveries?: AdminWebhookDeliveryPage | null;
   auditLogs?: AdminAuditLogPage | null;
 }) {
+  const tr = useTranslation();
   const { basePath, user } = useAdmin();
   const { apiKeys: canManageKeys } = useAdminRuntime();
   const isAdmin = String(user.role) === "admin";
@@ -84,10 +86,10 @@ export function SettingsView({
   return (
     <div className="xe:flex xe:flex-col xe:gap-5">
       <header className="xe:flex xe:flex-col xe:gap-1">
-        <h1 className="xe:text-[22px] xe:font-semibold xe:leading-tight xe:tracking-[-0.01em]">Settings</h1>
-        <p className="xe:text-sm xe:text-muted-foreground">Your profile, how the admin looks{isAdmin ? ", and who can sign in" : ""}.</p>
+        <h1 className="xe:text-[22px] xe:font-semibold xe:leading-tight xe:tracking-[-0.01em]">{tr("common.settings")}</h1>
+        <p className="xe:text-sm xe:text-muted-foreground">{tr(isAdmin ? "settings.teamDescription" : "settings.profileDescription")}</p>
       </header>
-      <nav aria-label="Settings" className="xe:flex xe:gap-5 xe:overflow-x-auto xe:overflow-y-hidden xe:border-b xe:border-border">
+      <nav aria-label={tr("common.settings")} className="xe:flex xe:gap-5 xe:overflow-x-auto xe:overflow-y-hidden xe:border-b xe:border-border">
         {tabs.map((t) => (
           <Link
             key={t.id}
@@ -98,7 +100,7 @@ export function SettingsView({
               t.id === tab ? "xe:border-brand xe:font-medium xe:text-foreground" : "xe:border-transparent xe:text-muted-foreground xe:hover:text-foreground",
             )}
           >
-            {t.label}
+            {tr(t.label)}
           </Link>
         ))}
       </nav>
@@ -106,7 +108,7 @@ export function SettingsView({
         {tab === "profile" ? (
           <ProfileSettings sessions={sessions} />
         ) : tab === "appearance" ? (
-          <AppearanceSettings />
+          <><AppearanceSettings /><AdminLanguageSelect /></>
         ) : tab === "api-keys" ? (
           <ApiKeysView keys={apiKeys ?? []} />
         ) : tab === "webhooks" ? (
@@ -151,6 +153,7 @@ function Section({ title, description, children, footer, onSubmit, danger }: {
 /* ---------------------------------------------------------------- profile & security */
 
 function ProfileSettings({ sessions }: { sessions: AccountSession[] }) {
+  const tr = useTranslation();
   const { user } = useAdmin();
   const { run, auth } = useAdminRuntime();
   const twoFactorAvailable = auth.twoFactor;
@@ -163,7 +166,7 @@ function ProfileSettings({ sessions }: { sessions: AccountSession[] }) {
     setSaving("profile");
     const res = await run({ type: "account.update", name }, { refresh: true });
     setSaving(null);
-    if (res.ok) toast.success("Profile saved");
+    if (res.ok) toast.success(tr("settings.profileSaved"));
     else toast.error(res.error.message);
   }
 
@@ -171,7 +174,7 @@ function ProfileSettings({ sessions }: { sessions: AccountSession[] }) {
     e.preventDefault();
     const formEl = e.currentTarget;
     const form = new FormData(formEl);
-    if (form.get("newPassword") !== form.get("confirm")) return void toast.error("The new passwords don't match.");
+    if (form.get("newPassword") !== form.get("confirm")) return void toast.error(tr("settings.theNewPasswordsDonTMatch"));
     setSaving("password");
     const res = await run(
       { type: "account.changePassword", currentPassword: String(form.get("currentPassword")), newPassword: String(form.get("newPassword")) },
@@ -180,16 +183,16 @@ function ProfileSettings({ sessions }: { sessions: AccountSession[] }) {
     setSaving(null);
     if (!res.ok) return void toast.error(res.error.message);
     formEl.reset();
-    toast.success("Password changed. Your other sessions were signed out.");
+    toast.success(tr("settings.passwordChangedYourOtherSessionsWereSignedOut"));
   }
 
   return (
     <>
       <Section
-        title="Profile"
-        description="How you appear to your team."
+        title={tr("settings.profile")}
+        description={tr("settings.howYouAppearToYourTeam")}
         onSubmit={saveProfile}
-        footer={<Button type="submit" disabled={saving === "profile" || !name.trim() || name.trim() === (user.name ?? "")}>{saving === "profile" && <Spinner />}Save changes</Button>}
+        footer={<Button type="submit" disabled={saving === "profile" || !name.trim() || name.trim() === (user.name ?? "")}>{saving === "profile" && <Spinner />}{tr("common.saveChanges")}</Button>}
       >
         <div className="xe:flex xe:flex-col xe:gap-6 xe:sm:flex-row xe:sm:items-start">
           <Avatar className="xe:size-14">
@@ -197,16 +200,16 @@ function ProfileSettings({ sessions }: { sessions: AccountSession[] }) {
           </Avatar>
           <FieldGroup className="xe:flex-1">
             <Field>
-              <FieldLabel htmlFor="xe-acc-name">Name</FieldLabel>
+              <FieldLabel htmlFor="xe-acc-name">{tr("common.name")}</FieldLabel>
               <Input id="xe-acc-name" name="name" value={name} onChange={(e) => setName(e.target.value)} autoComplete="name" required />
             </Field>
             <Field>
-              <FieldLabel htmlFor="xe-acc-email">Email</FieldLabel>
+              <FieldLabel htmlFor="xe-acc-email">{tr("common.email")}</FieldLabel>
               <Input id="xe-acc-email" value={user.email} readOnly disabled />
-              <FieldDescription>You sign in with this address. Ask an admin if it needs to change.</FieldDescription>
+              <FieldDescription>{tr("settings.youSignInWithThisAddressAskAnAdminIfIt")}</FieldDescription>
             </Field>
             <div className="xe:flex xe:items-center xe:gap-2 xe:text-sm">
-              <span className="xe:text-muted-foreground">Role</span>
+              <span className="xe:text-muted-foreground">{tr("common.role")}</span>
               <Badge variant="secondary">{roleLabel(user.role)}</Badge>
             </div>
           </FieldGroup>
@@ -214,23 +217,23 @@ function ProfileSettings({ sessions }: { sessions: AccountSession[] }) {
       </Section>
 
       <Section
-        title="Password"
-        description="Use at least 8 characters. Changing it signs you out everywhere else."
+        title={tr("common.password")}
+        description={tr("settings.useAtLeast8CharactersChangingItSignsYouOutEverywhere")}
         onSubmit={changePassword}
-        footer={<Button type="submit" disabled={saving === "password"}>{saving === "password" && <Spinner />}Update password</Button>}
+        footer={<Button type="submit" disabled={saving === "password"}>{saving === "password" && <Spinner />}{tr("settings.updatePassword")}</Button>}
       >
         <FieldGroup>
           <Field>
-            <FieldLabel htmlFor="xe-acc-current">Current password</FieldLabel>
+            <FieldLabel htmlFor="xe-acc-current">{tr("settings.currentPassword")}</FieldLabel>
             <Input id="xe-acc-current" name="currentPassword" type="password" autoComplete="current-password" required />
           </Field>
           <div className="xe:grid xe:gap-5 xe:sm:grid-cols-2">
             <Field>
-              <FieldLabel htmlFor="xe-acc-new">New password</FieldLabel>
+              <FieldLabel htmlFor="xe-acc-new">{tr("common.newPassword")}</FieldLabel>
               <Input id="xe-acc-new" name="newPassword" type="password" autoComplete="new-password" minLength={8} required />
             </Field>
             <Field>
-              <FieldLabel htmlFor="xe-acc-confirm">Confirm new password</FieldLabel>
+              <FieldLabel htmlFor="xe-acc-confirm">{tr("settings.confirmNewPassword")}</FieldLabel>
               <Input id="xe-acc-confirm" name="confirm" type="password" autoComplete="new-password" minLength={8} required />
             </Field>
           </div>
@@ -254,6 +257,8 @@ function describeAgent(ua: string | null): { label: string; mobile: boolean } {
 }
 
 function SessionsSection({ sessions }: { sessions: AccountSession[] }) {
+  const { formatDate, timeAgo } = useAdminDates();
+  const tr = useTranslation();
   const { run } = useAdminRuntime();
   const [pending, setPending] = useState<string | null>(null);
   const [confirmAll, setConfirmAll] = useState(false);
@@ -263,7 +268,7 @@ function SessionsSection({ sessions }: { sessions: AccountSession[] }) {
     setPending(id);
     const res = await run({ type: "account.revokeSession", sessionId: id }, { refresh: true });
     setPending(null);
-    if (res.ok) toast.success("Session signed out");
+    if (res.ok) toast.success(tr("settings.sessionSignedOut"));
     else toast.error(res.error.message);
   }
   async function revokeOthers() {
@@ -271,15 +276,15 @@ function SessionsSection({ sessions }: { sessions: AccountSession[] }) {
     const res = await run({ type: "account.revokeOtherSessions" }, { refresh: true });
     setPending(null);
     setConfirmAll(false);
-    if (res.ok) toast.success("Signed out of all other sessions");
+    if (res.ok) toast.success(tr("settings.signedOutOfAllOtherSessions"));
     else toast.error(res.error.message);
   }
 
   return (
     <Section
-      title="Active sessions"
-      description="Devices where you're signed in. Sign out any you don't recognize."
-      footer={others > 0 ? <Button type="button" variant="outline" onClick={() => setConfirmAll(true)} disabled={pending !== null}><RiLogoutBoxRLine data-icon="inline-start" />Sign out of other sessions</Button> : undefined}
+      title={tr("settings.activeSessions")}
+      description={tr("settings.devicesWhereYouReSignedInSignOutAnyYouDonTRecognize")}
+      footer={others > 0 ? <Button type="button" variant="outline" onClick={() => setConfirmAll(true)} disabled={pending !== null}><RiLogoutBoxRLine data-icon="inline-start" />{tr("settings.signOutOfOtherSessions")}</Button> : undefined}
     >
       <ul className="xe:-my-2 xe:divide-y xe:divide-border">
         {sessions.map((s) => {
@@ -291,31 +296,31 @@ function SessionsSection({ sessions }: { sessions: AccountSession[] }) {
               <div className="xe:min-w-0 xe:flex-1">
                 <p className="xe:flex xe:items-center xe:gap-2 xe:text-sm xe:font-medium">
                   {agent.label}
-                  {s.current ? <Badge variant="secondary" className="xe:gap-1"><span className="xe:size-1.5 xe:rounded-full xe:bg-success" aria-hidden />This device</Badge> : null}
+                  {s.current ? <Badge variant="secondary" className="xe:gap-1"><span className="xe:size-1.5 xe:rounded-full xe:bg-success" aria-hidden />{tr("settings.thisDevice")}</Badge> : null}
                 </p>
-                <p className="xe:truncate xe:text-xs xe:text-muted-foreground" title={`Signed in ${formatDate(s.createdAt)}`}>
+                <p className="xe:truncate xe:text-xs xe:text-muted-foreground" title={tr("settings.signedIn", { value: formatDate(s.createdAt) })}>
                   {[s.ipAddress, s.current ? "Active now" : `Last active ${timeAgo(s.updatedAt)}`].filter(Boolean).join(" · ")}
                 </p>
               </div>
               {!s.current ? (
                 <Button type="button" variant="ghost" size="sm" onClick={() => void revoke(s.id)} disabled={pending !== null}>
-                  {pending === s.id && <Spinner />}Sign out
+                  {pending === s.id && <Spinner />}{tr("common.signOut")}
                 </Button>
               ) : null}
             </li>
           );
         })}
-        {sessions.length === 0 ? <li className="xe:py-3 xe:text-sm xe:text-muted-foreground">Sessions couldn't be loaded.</li> : null}
+        {sessions.length === 0 ? <li className="xe:py-3 xe:text-sm xe:text-muted-foreground">{tr("settings.sessionsCouldnTBeLoaded")}</li> : null}
       </ul>
       <AlertDialog open={confirmAll} onOpenChange={(open) => { if (pending === null) setConfirmAll(open); }}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Sign out of {others === 1 ? "1 other session" : `${others} other sessions`}?</AlertDialogTitle>
-            <AlertDialogDescription>You'll stay signed in on this device. Anyone using the other sessions will need to sign in again.</AlertDialogDescription>
+            <AlertDialogTitle>{tr("settings.signOutOf")} {others === 1 ? tr("settings.1OtherSession") : tr("settings.otherSessions", { others })}?</AlertDialogTitle>
+            <AlertDialogDescription>{tr("settings.youLlStaySignedInOnThisDeviceAnyoneUsingTheOther")}</AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel disabled={pending !== null}>Cancel</AlertDialogCancel>
-            <AlertDialogAction onClick={() => void revokeOthers()} disabled={pending !== null}>{pending === "others" && <Spinner />}Sign out</AlertDialogAction>
+            <AlertDialogCancel disabled={pending !== null}>{tr("common.cancel")}</AlertDialogCancel>
+            <AlertDialogAction onClick={() => void revokeOthers()} disabled={pending !== null}>{pending === "others" && <Spinner />}{tr("common.signOut")}</AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
@@ -352,16 +357,17 @@ function ThemePreview({ variant }: { variant: "light" | "dark" }) {
 }
 
 const THEMES: { id: AdminTheme; label: string; description: string }[] = [
-  { id: "light", label: "Light", description: "Bright and neutral" },
-  { id: "dark", label: "Dark", description: "Easier on the eyes at night" },
-  { id: "system", label: "System", description: "Follows your device setting" },
+  { id: "light", label: "shell.light", description: "settings.brightAndNeutral" },
+  { id: "dark", label: "shell.dark", description: "settings.easierOnTheEyesAtNight" },
+  { id: "system", label: "common.system", description: "settings.followsYourDeviceSetting" },
 ];
 
 function AppearanceSettings() {
+  const tr = useTranslation();
   const { theme, setTheme } = useAdminRuntime();
   return (
-    <Section title="Theme" description="Choose how the admin looks to you. Saved in this browser.">
-      <div role="radiogroup" aria-label="Theme" className="xe:grid xe:gap-4 xe:sm:grid-cols-3">
+    <Section title={tr("settings.theme2")} description={tr("settings.chooseHowTheAdminLooksToYouSavedInThisBrowser")}>
+      <div role="radiogroup" aria-label={tr("settings.theme2")} className="xe:grid xe:gap-4 xe:sm:grid-cols-3">
         {THEMES.map((t) => {
           const selected = theme === t.id;
           return (
@@ -370,7 +376,7 @@ function AppearanceSettings() {
               type="button"
               role="radio"
               aria-checked={selected}
-              onClick={() => { setTheme(t.id); toast.success(`${t.label} theme`); }}
+              onClick={() => { setTheme(t.id); toast.success(tr("settings.theme", { label: tr(t.label) })); }}
               className={cn(
                 "xe:group xe:flex xe:flex-col xe:gap-3 xe:rounded-lg xe:border xe:p-2 xe:text-left xe:transition-colors",
                 selected ? "xe:border-brand xe:bg-background xe:outline xe:outline-1 xe:outline-brand" : "xe:border-border xe:bg-background xe:hover:border-input",
@@ -388,8 +394,8 @@ function AppearanceSettings() {
               </span>
               <span className="xe:flex xe:items-start xe:justify-between xe:gap-2 xe:px-1 xe:pb-1">
                 <span>
-                  <span className="xe:block xe:text-sm xe:font-medium">{t.label}</span>
-                  <span className="xe:block xe:text-xs xe:text-muted-foreground">{t.description}</span>
+                  <span className="xe:block xe:text-sm xe:font-medium">{tr(t.label)}</span>
+                  <span className="xe:block xe:text-xs xe:text-muted-foreground">{tr(t.description)}</span>
                 </span>
                 {selected ? <RiCheckLine className="xe:size-4 xe:shrink-0 xe:text-brand" aria-hidden /> : null}
               </span>

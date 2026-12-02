@@ -376,7 +376,11 @@ export function buildFieldSchema(
     }
   }
 
-  return { schema: prop, required };
+  // Localized fields (#26) also accept a locale map (`{ en: …, fr: … }`), e.g. for `locale: "all"`.
+  const schema = field.localized
+    ? { anyOf: [prop, { type: "object", additionalProperties: makeNullableSchema(raw) }], "x-xenon-localized": true }
+    : prop;
+  return { schema, required };
 }
 
 /** Converts a Xenon `FieldsMap` to a JSON Schema 2020-12 `object` definition, omitting denied fields. */

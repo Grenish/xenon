@@ -42,6 +42,7 @@ export const nav: NavSection[] = [
     title: "Guides",
     pages: [
       { title: "Querying content", slug: ["guides", "querying"] },
+      { title: "Localization", slug: ["guides", "localization"] },
       { title: "Rich text", slug: ["guides", "rich-text"] },
       { title: "Caching and revalidation", slug: ["guides", "caching"] },
       { title: "Uploads and media", slug: ["guides", "uploads"] },
