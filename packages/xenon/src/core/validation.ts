@@ -43,6 +43,52 @@ const richTextSchema = z.looseObject({
   content: z.array(z.looseObject({ type: z.string().min(1) })).optional(),
 }) as unknown as z.ZodType<RichTextDocument>;
 
+type RichTextValue = { type: "doc"; content?: Record<string, unknown>[] };
+
+/**
+ * Rich text with embedded blocks (#24): every `{ type: "xenonBlock" }` node must name one of the field's
+ * blocks, and its `attrs.data` is validated (and defaulted) against that block's fields. Issues point
+ * at the node, e.g. `["body", "content", 3, "attrs", "data", "title"]`.
+ */
+function richTextWithBlocksSchema(blocks: readonly AnyBlock[], mode: ValidationMode): z.ZodType {
+  const bySlug = new Map(blocks.map((b) => [b.slug, b] as const));
+  const schemas = new Map<string, z.ZodType>();
+  const expected = `Expected one of: ${blocks.map((b) => b.slug).join(", ")}`;
+  return richTextSchema.transform((doc, ctx) => {
+    const visit = (nodes: unknown, path: (string | number)[]): unknown => {
+      if (!Array.isArray(nodes)) return nodes;
+      return nodes.map((node: unknown, i) => {
+        if (typeof node !== "object" || node === null) return node;
+        const n = node as { type?: unknown; attrs?: unknown; content?: unknown };
+        const at = [...path, i];
+        if (n.type === "xenonBlock") {
+          const attrs = (typeof n.attrs === "object" && n.attrs !== null ? n.attrs : {}) as Record<string, unknown>;
+          const block = typeof attrs.blockType === "string" ? bySlug.get(attrs.blockType) : undefined;
+          if (!block) {
+            ctx.addIssue({ code: "custom", path: [...at, "attrs", "blockType"], message: expected });
+            return node;
+          }
+          let schema = schemas.get(block.slug);
+          if (!schema) schemas.set(block.slug, (schema = fieldsSchema(block.fields, nestedMode(mode))));
+          const parsed = schema.safeParse(attrs.data ?? {});
+          if (!parsed.success) {
+            for (const issue of parsed.error.issues) {
+              ctx.addIssue({ ...issue, path: [...at, "attrs", "data", ...issue.path], input: undefined } as never);
+            }
+            return node;
+          }
+          const id = typeof attrs.id === "string" && attrs.id ? attrs.id : newRowId();
+          return { ...n, attrs: { ...attrs, id, blockType: block.slug, data: parsed.data } };
+        }
+        return n.content === undefined ? node : { ...n, content: visit(n.content, [...at, "content"]) };
+      });
+    };
+    const value = doc as unknown as RichTextValue;
+    if (value.content === undefined) return doc;
+    return { ...value, content: visit(value.content, ["content"]) } as unknown as RichTextDocument;
+  });
+}
+
 function many(field: { hasMany?: boolean }, item: z.ZodType, unique: boolean): z.ZodType {
   if (!field.hasMany) return item;
   const arr = z.array(item);
@@ -253,7 +299,7 @@ export function fieldValueSchema(field: Field, mode: ValidationMode = "create"):
       return many(field, z.enum(values as [string, ...string[]]), true);
     }
     case "richText":
-      return richTextSchema;
+      return field.blocks?.length ? richTextWithBlocksSchema(field.blocks, mode) : richTextSchema;
     case "media":
     case "relation":
       return many(field, z.string().min(1, { message: "Expected a document id" }), false);

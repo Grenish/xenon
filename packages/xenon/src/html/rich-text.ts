@@ -24,7 +24,7 @@ export type HtmlBlockRenderer = (props: HtmlBlockProps) => string;
 export interface RenderRichTextHtmlOptions {
   /**
    * Custom renderers for embedded block nodes (e.g. `defineBlock()` embeds with
-   * `node.type === "block"` + `attrs.blockType`, or custom node types keyed directly by name).
+   * `node.type === "xenonBlock"` + `attrs.blockType`, or custom node types keyed directly by name).
    * Renderers return trusted HTML strings; escape untrusted fields with `escapeHtml()`.
    */
   blocks?: Partial<Record<string, HtmlBlockRenderer>>;
@@ -75,6 +75,53 @@ function applyMark(mark: RichTextMark, child: string): string {
   }
 }
 
+/** A positive integer attribute (`colspan`, `rowspan`, image size), or `null`. */
+export function positiveInt(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) && value >= 1 ? Math.trunc(value) : null;
+}
+
+/**
+ * Column widths of a table (from its first row's `colwidth` attrs), or `null` when no column was
+ * resized. Shared with `<RichText>`.
+ */
+export function tableColumnWidths(table: RichTextNode): (number | null)[] | null {
+  const firstRow = table.content?.[0];
+  if (!firstRow?.content) return null;
+  const widths: (number | null)[] = [];
+  for (const cell of firstRow.content) {
+    const span = positiveInt(cell.attrs?.colspan) ?? 1;
+    const colwidth = Array.isArray(cell.attrs?.colwidth) ? cell.attrs.colwidth : [];
+    for (let i = 0; i < span; i++) widths.push(positiveInt(colwidth[i]));
+  }
+  return widths.some((w) => w !== null) ? widths : null;
+}
+
+/** Leading rows made only of header cells go in `<thead>`. */
+export function tableHeadRowCount(table: RichTextNode): number {
+  let count = 0;
+  for (const row of table.content ?? []) {
+    if (row.content?.length && row.content.every((cell) => cell.type === "tableHeader")) count++;
+    else break;
+  }
+  return count;
+}
+
+function cellSpans(attrs: Record<string, unknown>): string {
+  const colspan = positiveInt(attrs.colspan);
+  const rowspan = positiveInt(attrs.rowspan);
+  return `${colspan && colspan > 1 ? ` colspan="${colspan}"` : ""}${rowspan && rowspan > 1 ? ` rowspan="${rowspan}"` : ""}`;
+}
+
+function renderTable(node: RichTextNode, options: RenderRichTextHtmlOptions | undefined): string {
+  const rows = node.content ?? [];
+  const head = tableHeadRowCount(node);
+  const widths = tableColumnWidths(node);
+  const colgroup = widths ? `<colgroup>${widths.map((w) => (w ? `<col style="width:${w}px">` : "<col>")).join("")}</colgroup>` : "";
+  const thead = head ? `<thead>${renderNodes(rows.slice(0, head), options)}</thead>` : "";
+  const tbody = rows.length > head ? `<tbody>${renderNodes(rows.slice(head), options)}</tbody>` : "";
+  return `<table>${colgroup}${thead}${tbody}</table>`;
+}
+
 function renderNodes(nodes: RichTextNode[] | undefined, options: RenderRichTextHtmlOptions | undefined): string {
   if (!nodes?.length) return "";
   let out = "";
@@ -83,8 +130,10 @@ function renderNodes(nodes: RichTextNode[] | undefined, options: RenderRichTextH
 }
 
 function renderNode(node: RichTextNode, options: RenderRichTextHtmlOptions | undefined): string {
-  const children = renderNodes(node.content, options);
   const custom = options?.components?.[node.type];
+  // Tables split their rows into <thead>/<tbody> themselves (unless overridden).
+  if (node.type === "table" && !custom) return renderTable(node, options);
+  const children = renderNodes(node.content, options);
   if (custom) return custom({ node, children });
 
   const attrs = isPlainRecord(node.attrs) ? node.attrs : {};
@@ -143,8 +192,17 @@ function renderNode(node: RichTextNode, options: RenderRichTextHtmlOptions | und
       if (!src) return "";
       const alt = typeof attrs.alt === "string" ? attrs.alt : "";
       const title = typeof attrs.title === "string" ? ` title="${escapeHtml(attrs.title)}"` : "";
-      return `<img src="${escapeHtml(src)}" alt="${escapeHtml(alt)}"${title}>`;
+      const width = positiveInt(attrs.width);
+      const height = positiveInt(attrs.height);
+      const size = width && height ? ` width="${width}" height="${height}"` : "";
+      return `<img src="${escapeHtml(src)}" alt="${escapeHtml(alt)}"${title}${size}>`;
     }
+    case "tableRow":
+      return `<tr>${children}</tr>`;
+    case "tableHeader":
+      return `<th${cellSpans(attrs)}>${children}</th>`;
+    case "tableCell":
+      return `<td${cellSpans(attrs)}>${children}</td>`;
     default:
       return children;
   }
@@ -167,7 +225,15 @@ export function renderRichTextToHtml(
 export function richTextToPlainText(value: RichTextDocument | null | undefined): string {
   const walk = (nodes: RichTextNode[] | undefined): string =>
     (nodes ?? [])
-      .map((n) => (n.type === "text" ? (n.text ?? "") : n.type === "hardBreak" ? "\n" : walk(n.content) + (["paragraph", "heading", "listItem", "blockquote", "codeBlock"].includes(n.type) ? "\n" : "")))
+      .map((n) =>
+        n.type === "text"
+          ? (n.text ?? "")
+          : n.type === "hardBreak"
+            ? "\n"
+            : n.type === "tableCell" || n.type === "tableHeader"
+              ? `${walk(n.content).trim()} `
+              : walk(n.content) + (["paragraph", "heading", "listItem", "blockquote", "codeBlock", "tableRow"].includes(n.type) ? "\n" : ""),
+      )
       .join("");
-  return walk(value?.content).replace(/\n{2,}/g, "\n").trim();
+  return walk(value?.content).replace(/ +\n/g, "\n").replace(/\n{2,}/g, "\n").trim();
 }

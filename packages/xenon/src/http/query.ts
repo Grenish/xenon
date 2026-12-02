@@ -9,6 +9,7 @@ const systemFields: Record<string, "string" | "number"> = {
 };
 const uploadFields: Record<string, "string" | "number"> = {
   filename: "string", mimeType: "string", filesize: "number", url: "string", width: "number", height: "number",
+  focalX: "number", focalY: "number", blurDataURL: "string",
 };
 const FORBIDDEN_PATH_SEGMENTS = new Set(["__proto__", "constructor", "prototype"]);
 const JSON_FIELD_TYPES = new Set(["richText", "json", "group", "array", "blocks"]);

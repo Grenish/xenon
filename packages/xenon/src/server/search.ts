@@ -1,4 +1,4 @@
-import type { AnyCollection, Field, FieldsMap, RichTextDocument } from "../core/types";
+import type { AnyBlock, AnyCollection, Field, FieldsMap, RichTextDocument } from "../core/types";
 import { richTextToPlainText } from "../html/rich-text";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -33,6 +33,7 @@ function collectFieldText(fields: FieldsMap, data: Record<string, unknown>, out:
         break;
       case "richText":
         pushString(richTextToPlainText(value as RichTextDocument), out);
+        if (field.blocks?.length) collectEmbeddedBlockText(field.blocks, value, out);
         break;
       case "group":
         if (isRecord(value)) collectFieldText(field.fields, value, out);
@@ -58,6 +59,22 @@ function collectFieldText(fields: FieldsMap, data: Record<string, unknown>, out:
         break;
     }
   }
+}
+
+/** Text inside blocks embedded in rich text (#24), so a search finds words in a callout too. */
+function collectEmbeddedBlockText(blocks: readonly AnyBlock[], value: unknown, out: string[]): void {
+  const visit = (nodes: unknown) => {
+    if (!Array.isArray(nodes)) return;
+    for (const node of nodes) {
+      if (!isRecord(node)) continue;
+      if (node.type === "xenonBlock" && isRecord(node.attrs) && isRecord(node.attrs.data)) {
+        const block = blocks.find((b) => b.slug === (node.attrs as Record<string, unknown>).blockType);
+        if (block) collectFieldText(block.fields, node.attrs.data, out);
+      }
+      visit(node.content);
+    }
+  };
+  if (isRecord(value)) visit(value.content);
 }
 
 /**

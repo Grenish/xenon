@@ -106,6 +106,8 @@ content: richText(),
 
 Stored values follow the structure `{ type: "doc", content?: RichTextNode[] }`. Use the `RichText` component from `xenon-cms/react` to render rich text content in React Server Components.
 
+Editors can add tables, images from the media library and links to other documents. Pass `blocks` to let them embed your own `defineBlock()` blocks in the text. See [Rich text](/docs/guides/rich-text).
+
 ### media and relation
 
 `media()` references an upload collection, while `relation()` links to any declared collection.

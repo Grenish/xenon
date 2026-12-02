@@ -230,7 +230,20 @@ function fieldValueJsonSchema(
     }
     case "richText": {
       const s = richTextJsonSchema();
-      const desc = fieldDescription(field, mode, 'ProseMirror/Tiptap JSON document ({ type: "doc", content: [...] }).');
+      const notes = [
+        'ProseMirror/Tiptap JSON document ({ type: "doc", content: [...] }).',
+        'Tables: table > tableRow > tableHeader|tableCell (attrs colspan, rowspan), cells contain paragraphs.',
+        'Link to a document with a link mark { type: "link", attrs: { href, docId, docCollection } }; href is refreshed from the target on read.',
+      ];
+      if (field.blocks?.length) {
+        notes.push(
+          'Embedded blocks: { type: "xenonBlock", attrs: { id, blockType, data } }. ' +
+            field.blocks
+              .map((b) => `Block "${b.slug}" data: ${JSON.stringify(buildFieldsObjectSchema(b.fields, { mode: mode === "update" ? "create" : mode }))}`)
+              .join(" "),
+        );
+      }
+      const desc = fieldDescription(field, mode, notes.join(" "));
       if (desc) s.description = desc;
       return s;
     }

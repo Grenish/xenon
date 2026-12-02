@@ -52,6 +52,7 @@ export type AdminActionInput =
   | { type: "doc.restoreVersion"; collection: string; id: string; versionId: string; expectedUpdatedAt?: string }
   | { type: "doc.schedule"; collection: string; id: string; publishAt?: string | null; unpublishAt?: string | null }
   | { type: "doc.remove"; collection: string; id: string }
+  | { type: "doc.references"; collection: string; id: string; limit?: number }
   | { type: "doc.duplicate"; collection: string; id: string }
   | { type: "doc.bulk"; collection: string; ids: string[]; action: BulkAction }
   | ({ type: "doc.search" } & SearchInput)
@@ -211,7 +212,29 @@ export function toSummary(collection: AnyCollection, doc: Record<string, unknown
     url: typeof doc.url === "string" ? doc.url : null,
     mimeType: typeof doc.mimeType === "string" ? doc.mimeType : null,
     filename: typeof doc.filename === "string" ? doc.filename : null,
+    ...(typeof collection.url === "function" ? { href: publicUrl(collection, doc) } : {}),
+    ...(collection.upload
+      ? {
+          width: typeof doc.width === "number" ? doc.width : null,
+          height: typeof doc.height === "number" ? doc.height : null,
+          alt: typeof doc.alt === "string" ? doc.alt : null,
+          blurDataURL: typeof doc.blurDataURL === "string" ? doc.blurDataURL : null,
+          focalX: typeof doc.focalX === "number" ? doc.focalX : null,
+          focalY: typeof doc.focalY === "number" ? doc.focalY : null,
+        }
+      : {}),
   };
+}
+
+/** `collection.url(doc)`, or `null` when it returns nothing usable or throws. */
+function publicUrl(collection: AnyCollection, doc: Record<string, unknown>): string | null {
+  try {
+    const href = collection.url?.(doc);
+    return typeof href === "string" && href ? href : null;
+  } catch (err) {
+    console.warn(`[xenon] ${collection.slug}.url() threw for document ${String(doc.id)}:`, err);
+    return null;
+  }
 }
 
 export async function loadAdminDoc(xenon: XenonInstance, config: XenonConfig, collection: string, id: string, user: XenonUser) {
@@ -638,6 +661,15 @@ export async function dispatchAdminActionWithHeaders(
       case "doc.remove": {
         await xenon.delete({ ...ctx, collection: input.collection, id: input.id });
         return { result: ok({ id: input.id }), headers: responseHeaders };
+      }
+
+      case "doc.references": {
+        collectionOf(input.collection);
+        const refs = await xenon.mediaReferences(input.collection, input.id, {
+          ...ctx,
+          ...(typeof input.limit === "number" ? { limit: input.limit } : {}),
+        });
+        return { result: ok(refs), headers: responseHeaders };
       }
 
       case "global.get": {

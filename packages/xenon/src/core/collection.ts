@@ -27,6 +27,8 @@ export interface DefineCollectionInput<
   /** Soft delete with a restorable trash. Default `false`. */
   trash?: boolean;
   upload?: Up;
+  /** Public URL of a document, used to resolve rich text links to it (#24). Server-only. */
+  url?: (doc: NoInfer<CollectionHookDoc<Fs, Up>>) => string | null | undefined;
   admin?: {
     useAsTitle?: NoInfer<keyof Fs & string>;
     defaultColumns?: readonly NoInfer<(keyof Fs & string) | SystemKey>[];

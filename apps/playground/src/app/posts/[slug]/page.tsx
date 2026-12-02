@@ -49,7 +49,23 @@ async function Post({ params }: { params: Promise<{ slug: string }> }) {
         // biome-ignore lint/performance/noImgElement: playground demo
         <img src={cover.url} alt={cover.alt} width={cover.width ?? undefined} height={cover.height ?? undefined} className="mt-10 w-full rounded-lg" />
       )}
-      <RichText value={post.body} className="prose-playground mt-10 space-y-4 leading-7 [&_a]:underline [&_h2]:mt-8 [&_h2]:text-2xl [&_h2]:font-semibold [&_ol]:list-decimal [&_ol]:pl-6 [&_ul]:list-disc [&_ul]:pl-6" />
+      <RichText
+        value={post.body}
+        blocks={{
+          callout: ({ data }) => (
+            <aside className={`rounded-lg border p-4 ${data.tone === "warning" ? "border-amber-400/50 bg-amber-400/10" : data.tone === "success" ? "border-emerald-400/50 bg-emerald-400/10" : "border-sky-400/50 bg-sky-400/10"}`}>
+              <p className="font-semibold">{String(data.title ?? "")}</p>
+              {typeof data.body === "string" && data.body ? <p className="mt-1 text-[var(--muted)]">{data.body}</p> : null}
+            </aside>
+          ),
+          cta: ({ data }) => (
+            <p>
+              <a href={String(data.href)} className="inline-block rounded-md bg-[var(--fg,#111)] px-4 py-2 text-sm font-medium text-[var(--bg,#fff)] no-underline">{String(data.label)}</a>
+            </p>
+          ),
+        }}
+        className="prose-playground mt-10 space-y-4 leading-7 [&_a]:underline [&_h2]:mt-8 [&_h2]:text-2xl [&_h2]:font-semibold [&_ol]:list-decimal [&_ol]:pl-6 [&_ul]:list-disc [&_ul]:pl-6 [&_table]:w-full [&_table]:border-collapse [&_td]:border [&_td]:px-3 [&_td]:py-1.5 [&_th]:border [&_th]:bg-black/5 [&_th]:px-3 [&_th]:py-1.5 [&_th]:text-left [&_td_p]:m-0 [&_th_p]:m-0"
+      />
     </main>
   );
 }

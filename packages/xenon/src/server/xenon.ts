@@ -36,16 +36,20 @@ import {
   validatePopulate,
   validateSelect,
 } from "./populate";
+import { resolveRichTextRefs } from "./rich-text-refs";
 import { createSearchInput, searchTextFor, updateSearchInput } from "./search";
 import {
+  extractUploadMetaOverrides,
   PRESIGN_DEFAULT_EXPIRES_IN,
   type PreparedUpload,
   prepareUpload,
+  resolveUploadMetaValues,
   signPresignToken,
   validatePresignRequest,
   verifyPresignedObject,
   verifyPresignToken,
 } from "./uploads";
+import { findMediaReferences } from "./media-refs";
 import type { CallContext, CreateXenonOptions, PresignUploadOutput, UploadFile, XenonAuth, XenonInstance } from "./types";
 
 type AnyDoc = Record<string, unknown>;
@@ -418,6 +422,7 @@ export function createXenon<Cfg extends XenonConfig>(
       await runFieldHooks("afterChange", collection.fields, { base, data: doc, originalDoc: p.previousDoc, ...run });
       await runEffectHooks(collection, "afterChange", { ...base, ...run, doc, previousDoc: p.previousDoc });
     }
+    await resolveRichText(collection, [doc], p.draft);
     return afterRead(collection, doc, p.draft, scope);
   }
 
@@ -440,7 +445,13 @@ export function createXenon<Cfg extends XenonConfig>(
       ...fields,
     };
     if (isUpload(collection)) {
-      for (const key of UPLOAD_KEYS) doc[key] = record.data[key] ?? (key === "width" || key === "height" ? null : undefined);
+      for (const key of UPLOAD_KEYS) {
+        doc[key] =
+          record.data[key] ??
+          (key === "width" || key === "height" || key === "focalX" || key === "focalY" || key === "blurDataURL"
+            ? null
+            : undefined);
+      }
       const storageKey = storageKeyOf(record);
       if (storageKey && config.storage) doc.url = config.storage.getUrl(storageKey);
     }
@@ -672,6 +683,16 @@ export function createXenon<Cfg extends XenonConfig>(
     return { select, populate: pop?.spec, filters };
   }
 
+  /** Refreshes library images and internal links in rich text (#24); see `resolveRichTextRefs`. */
+  function resolveRichText(container: { fields: AnyCollection["fields"] }, docs: AnyDoc[], draft: boolean): Promise<void> {
+    return resolveRichTextRefs(
+      { db: requireDb(), getCollection: (s) => collections.get(s), collections: [...collections.values()], toDoc },
+      container,
+      docs,
+      draft,
+    );
+  }
+
   async function finalizeDocs(
     collection: AnyCollection,
     docs: AnyDoc[],
@@ -692,6 +713,7 @@ export function createXenon<Cfg extends XenonConfig>(
         afterRead: (c, doc) => afterRead(c, doc, draft, scope),
       });
     }
+    await resolveRichText(collection, docs, draft);
     const read = hasHooks(collection, "afterRead") || (scope.enforce && hasFieldAccess(collection.fields))
       ? await Promise.all(docs.map((d) => afterRead(collection, d, draft, scope)))
       : docs;
@@ -742,6 +764,7 @@ export function createXenon<Cfg extends XenonConfig>(
     toCollectionDoc: toDoc,
     notifyGlobal,
     readCollectionDoc: (collection, doc, ctx, draft) => afterRead(collection, doc, draft, scopeOf(ctx)),
+    resolveRichText,
   });
 
   const versionMethods = createVersionMethods({
@@ -856,11 +879,14 @@ export function createXenon<Cfg extends XenonConfig>(
       const collection = requireCollection(o.collection);
       const scope = scopeOf(o);
       const createFilter = await checkAccess(collection, "create", o, false, { data: o.data });
+      const { overrides: uploadOverrides, fieldData: createFieldData } = isUpload(collection)
+        ? extractUploadMetaOverrides(o.data)
+        : { overrides: {}, fieldData: o.data };
       const asDraft = draftsEnabled(collection) && o.draft === true;
       const data = await prepareWrite(collection, scope, {
         operation: "create",
         draft: asDraft,
-        input: await createInput(collection, o, o.data),
+        input: await createInput(collection, o, createFieldData),
         originalDoc: null,
         mode: asDraft ? "draft" : "create",
       });
@@ -870,7 +896,12 @@ export function createXenon<Cfg extends XenonConfig>(
       if (isUpload(collection)) {
         if (!o.file) throw new XenonError("BAD_REQUEST", `A file is required for "${collection.slug}".`);
         stored = await storeFile(collection, o.file);
-        Object.assign(data, stored.meta, { url: stored.url, [FILE_KEY]: { key: stored.key } });
+        const mediaMeta = resolveUploadMetaValues({
+          mimeType: stored.meta.mimeType,
+          overrides: uploadOverrides,
+          replacedFile: true,
+        });
+        Object.assign(data, stored.meta, mediaMeta, { url: stored.url, [FILE_KEY]: { key: stored.key } });
       }
 
       let record: DocumentRecord;
@@ -927,10 +958,13 @@ export function createXenon<Cfg extends XenonConfig>(
           { path: [], message: "Expected an object" },
         ]);
       }
+      const { overrides: uploadOverrides, fieldData: updateFieldData } = isUpload(collection)
+        ? extractUploadMetaOverrides(o.data)
+        : { overrides: {}, fieldData: o.data };
       // Validate the merged document so required-field rules see the whole picture. Groups merge
       // recursively; stored data is first trimmed to the current schema (fields may have been removed).
       const storedData = pruneToFields(collection.fields, working);
-      const merged = await updateInput(collection, o, mergeUpdate(collection.fields, storedData, o.data as AnyDoc), storedData, existing, o.data as AnyDoc);
+      const merged = await updateInput(collection, o, mergeUpdate(collection.fields, storedData, updateFieldData as AnyDoc), storedData, existing, updateFieldData as AnyDoc);
       const originalDoc = originalDocFor(collection, existing);
       const data = await prepareWrite(collection, scope, {
         operation: "update",
@@ -944,9 +978,23 @@ export function createXenon<Cfg extends XenonConfig>(
       if (isUpload(collection)) {
         if (o.file) {
           stored = await storeFile(collection, o.file);
-          Object.assign(data, stored.meta, { url: stored.url, [FILE_KEY]: { key: stored.key } });
+          const mediaMeta = resolveUploadMetaValues({
+            mimeType: stored.meta.mimeType,
+            overrides: uploadOverrides,
+            existing: existing.data,
+            replacedFile: true,
+          });
+          Object.assign(data, stored.meta, mediaMeta, { url: stored.url, [FILE_KEY]: { key: stored.key } });
         } else {
-          Object.assign(data, pickUploadMeta(existing.data));
+          const preserved = pickUploadMeta(existing.data);
+          const existingMime = typeof preserved.mimeType === "string" ? preserved.mimeType : "";
+          const mediaMeta = resolveUploadMetaValues({
+            mimeType: existingMime,
+            overrides: uploadOverrides,
+            existing: preserved,
+            replacedFile: false,
+          });
+          Object.assign(data, preserved, mediaMeta);
         }
       }
 
@@ -1261,6 +1309,8 @@ export function createXenon<Cfg extends XenonConfig>(
         throw new XenonError("CONFLICT", "This upload has already been completed.");
       }
 
+      const { overrides: uploadOverrides, fieldData: completeFieldData } = extractUploadMetaOverrides(o.data);
+
       // Critical #2 guardrail: HEAD + Range GET (magic bytes, active-content block, maxFileSize, image-size).
       // Deletes the object from storage immediately if any check fails.
       const verified = await verifyPresignedObject(
@@ -1270,6 +1320,11 @@ export function createXenon<Cfg extends XenonConfig>(
         payload.filename,
         payload.mimeType,
       );
+      const mediaMeta = resolveUploadMetaValues({
+        mimeType: verified.meta.mimeType,
+        overrides: uploadOverrides,
+        replacedFile: true,
+      });
 
       let record: DocumentRecord;
       let previousDoc: AnyDoc | null = null;
@@ -1278,12 +1333,12 @@ export function createXenon<Cfg extends XenonConfig>(
           const data = await prepareWrite(collection, scope, {
             operation: "create",
             draft: false,
-            input: await createInput(collection, o, o.data),
+            input: await createInput(collection, o, completeFieldData),
             originalDoc: null,
             mode: "create",
           });
           assertCreateMatches(collection, uploadFilter, data, scope.user);
-          Object.assign(data, verified.meta, { url: verified.url, [FILE_KEY]: { key: verified.key } });
+          Object.assign(data, verified.meta, mediaMeta, { url: verified.url, [FILE_KEY]: { key: verified.key } });
           const nextSlug = () => uniqueSlug(collection, data);
           const slug = await nextSlug();
           record = await withSlugRetry(
@@ -1309,7 +1364,7 @@ export function createXenon<Cfg extends XenonConfig>(
             ]);
           }
           const storedData = pruneToFields(collection.fields, existing.draftData ?? existing.data);
-          const merged = await updateInput(collection, o, mergeUpdate(collection.fields, storedData, o.data as AnyDoc), storedData, existing, o.data as AnyDoc);
+          const merged = await updateInput(collection, o, mergeUpdate(collection.fields, storedData, completeFieldData as AnyDoc), storedData, existing, completeFieldData as AnyDoc);
           previousDoc = originalDocFor(collection, existing);
           const data = await prepareWrite(collection, scope, {
             operation: "update",
@@ -1318,7 +1373,7 @@ export function createXenon<Cfg extends XenonConfig>(
             originalDoc: previousDoc,
             mode: "create",
           });
-          Object.assign(data, verified.meta, { url: verified.url, [FILE_KEY]: { key: verified.key } });
+          Object.assign(data, verified.meta, mediaMeta, { url: verified.url, [FILE_KEY]: { key: verified.key } });
           const before = slugMetaOf(existing.draftData ?? existing.data);
           const frozen = (wasPublished(existing) && existing.slug !== null) || before.manual;
           if (before.manual) withSlugMeta(data, { manual: true });
@@ -1365,6 +1420,17 @@ export function createXenon<Cfg extends XenonConfig>(
         meta: { draft: false, upload: true },
       });
       return (await finishWrite(collection, scope, record, { operation, draft: false, previousDoc })) as never;
+    },
+
+    async mediaReferences(collection, id, options) {
+      await init();
+      return findMediaReferences({
+        config,
+        db: requireDb(),
+        collection: requireCollection(collection),
+        id,
+        options,
+      });
     },
   };
 

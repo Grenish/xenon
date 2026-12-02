@@ -1,0 +1,170 @@
+---
+title: Responsive images & Media
+description: Use focal points, browser-generated blur placeholders, CDN srcset helpers, next/image loaders, reference tracking, and multi-file upload queues.
+---
+
+## Overview
+
+Upload collections store three additional image metadata fields alongside `filename`, `mimeType`, `filesize`, `url`, `width`, and `height`:
+
+- **`focalX` / `focalY`** — normalized coordinates (`0`–`1`, defaulting to `0.5` / `0.5` center on image uploads, `null` on non-images).
+- **`blurDataURL`** — a tiny base64 `data:image/*` LQIP placeholder generated automatically in the browser when uploading through the Admin UI (zero server dependencies, works on Cloudflare Workers and every serverless host). API uploads may also pass a validated `blurDataURL` (raster base64 `data:image/*` only, capped at 16 KiB; SVG is rejected).
+
+## Focal point picker
+
+Open any image in an upload collection in the Admin UI to see the interactive **Focal point** picker.
+
+- Click or drag the crosshair over the subject of the photo (or focus the preview and use arrow keys; press `0` or click **Reset center** to return to `50% × 50%`).
+- Live `1:1` and `16:9` crop previews update immediately so editors can verify how the image frames across aspect ratios.
+- You can also set or update `focalX` and `focalY` programmatically through the Local API or REST API:
+
+```ts
+await xenon.update({
+  collection: "media",
+  id: asset.id,
+  data: { focalX: 0.3, focalY: 0.2 },
+});
+```
+
+## Framework-agnostic `srcset` & URL helpers
+
+`xenon-cms` exports isomorphic image helpers (`buildImageUrl`, `buildSrcSet`, `getImageProps`, `formatObjectPosition`) plus built-in CDN loader presets for **Cloudflare Images**, **imgix**, and **Vercel**, or any custom `ImageLoader` function.
+
+Without a CDN loader, `buildImageUrl` and `getImageProps` return the original `image.url` with `srcSet: undefined` (no fake `srcset`), while still computing CSS `objectPosition` from `focalX`/`focalY` and optional blur-up styles from `blurDataURL`.
+
+### Built-in CDN presets
+
+```ts
+import {
+  cloudflareImageLoader,
+  getImageProps,
+  imgixImageLoader,
+  vercelImageLoader,
+} from "xenon-cms";
+
+// Cloudflare Image Transformations (`/cdn-cgi/image/...`, maps focal point -> `gravity=<x>x<y>`)
+const cfLoader = cloudflareImageLoader({ quality: 80 });
+
+// imgix URL API (maps focal point -> `fit=crop&crop=focalpoint&fp-x=<x>&fp-y=<y>`)
+const imgix = imgixImageLoader({ domain: "my-site.imgix.net", quality: 80 });
+
+// Vercel / Next.js Image Optimization (`/_next/image?url=...&w=...&q=...`)
+// Note: Vercel resizes by width/quality only; focal framing is applied via CSS `style.objectPosition`.
+const vercel = vercelImageLoader({ quality: 75 });
+```
+
+### Rendering an `<img>` (Astro, SvelteKit, Nuxt, React, vanilla HTML)
+
+```tsx
+import { cloudflareImageLoader, getImageProps } from "xenon-cms";
+
+const loader = cloudflareImageLoader({ quality: 80 });
+
+export function HeroImage({ media }: { media: Media }) {
+  const { blurDataURL: _blur, ...imgProps } = getImageProps(media, {
+    loader,
+    widths: [640, 1024, 1536],
+    sizes: "(max-width: 768px) 100vw, 1200px",
+    aspectRatio: 16 / 9,
+    placeholder: "blur",
+  });
+
+  return <img {...imgProps} className="w-full aspect-video object-cover" />;
+}
+```
+
+### Custom CDN loader
+
+Pass any `(params: ImageTransformParams) => string` function to support Cloudinary, Thumbor, Fastly, or your own image proxy:
+
+```ts
+import { getImageProps, type ImageLoader } from "xenon-cms";
+
+const myLoader: ImageLoader = ({ src, width, height, quality, focalX, focalY }) => {
+  const params = new URLSearchParams({ src, w: String(width) });
+  if (height) params.set("h", String(height));
+  if (quality) params.set("q", String(quality));
+  if (focalX !== undefined && focalY !== undefined) {
+    params.set("fp", `${focalX},${focalY}`);
+  }
+  return `https://images.example.com/transform?${params.toString()}`;
+};
+
+const props = getImageProps(media, { loader: myLoader, sizes: "100vw" });
+```
+
+## `next/image` integration
+
+Import `createNextImageLoader` and `getNextImageProps` from `xenon-cms/next/image` (client-safe for `"use client"` components and `next.config.ts` `loaderFile`) or `xenon-cms/next` (Server Components):
+
+```tsx title="src/components/Hero.tsx"
+"use client";
+
+import Image from "next/image";
+import { cloudflareImageLoader } from "xenon-cms";
+import { getNextImageProps } from "xenon-cms/next/image";
+import type { Media } from "@/xenon.config";
+
+const loader = cloudflareImageLoader({ quality: 80 });
+
+export function Hero({ cover }: { cover: Media }) {
+  return (
+    <Image
+      {...getNextImageProps(cover, {
+        loader,
+        sizes: "(max-width: 768px) 100vw, 1200px",
+      })}
+      className="w-full h-auto object-cover"
+    />
+  );
+}
+```
+
+`getNextImageProps` automatically wires:
+
+- `placeholder="blur"` and `blurDataURL` whenever `cover.blurDataURL` is present
+- `style={{ objectPosition: "..." }}` from `focalX` and `focalY`
+- a `loader` callback forwarding `width`, `quality`, and focal point to your chosen CDN preset (omitted when you do not pass `loader`, so Next.js's built-in optimizer works by default)
+
+To configure a global `loaderFile` in `next.config.ts`:
+
+```ts title="src/image-loader.ts"
+import { cloudflareImageLoader } from "xenon-cms";
+import { createNextImageLoader } from "xenon-cms/next/image";
+
+export default createNextImageLoader({ loader: cloudflareImageLoader({ quality: 80 }) });
+```
+
+## Reference tracking & delete warnings
+
+Before deleting an upload asset in the Admin UI, Xenon scans your collections and globals (both published and draft copies, excluding trashed documents) for usages across:
+
+- Single and `hasMany` `media()` fields
+- `relation()` fields targeting the upload collection
+- `richText()` image nodes referencing `mediaId`
+- Any of the above nested inside `group()`, `array()`, or `blocks()`
+
+If the asset is in use, the delete dialog lists every referencing document with clickable links and warns that deleting it will leave missing media references — while still letting editors choose **Delete anyway**.
+
+The same lookup is available in the Local API and REST API:
+
+```ts
+// Local API
+const usage = await xenon.mediaReferences("media", asset.id);
+// { collection: "media", id: "...", total: 2, references: [{ kind: "collection", collection: "posts", title: "...", fields: ["cover", "body"] }, ...] }
+```
+
+```bash
+# REST API (authenticated, private no-store)
+curl -H "Authorization: Bearer $XENON_API_KEY" \
+  "https://your-site.com/api/xenon/media/$ASSET_ID/references"
+```
+
+## Multi-file upload queue
+
+Both the **Upload** tab in `MediaPicker` and every upload collection's list view include a drag-and-drop multi-file queue:
+
+- Drop one or more files (or pick multiple files at once) to add a row per file.
+- Each row automatically prefills the title/alt field from its filename (`hero-banner_v2.png` -> `Hero banner v2`).
+- Rows missing other required fields expand inline so editors can fill them before uploading.
+- Each file validates MIME types and file size client-side, generates its `blurDataURL` in the browser, and uploads with per-file progress, error feedback, and one-click retry.

@@ -41,7 +41,7 @@ export interface ClientField {
   maxDate?: string;
   // url
   protocols?: string[];
-  // group / array: nested fields; blocks: block types
+  // group / array: nested fields; blocks / richText: block types
   fields?: ClientField[];
   blocks?: ClientBlock[];
   // array / blocks
@@ -65,6 +65,8 @@ export interface ClientCollection {
   /** Publishes and unpublishes can be scheduled (drafts + an adapter with `findDue`, #16). */
   scheduling?: boolean;
   upload: false | { mimeTypes: string[] | null; maxFileSize: number | null };
+  /** Defines `url(doc)`, so rich text can link to its documents (#24). */
+  linkable?: boolean;
   admin: {
     useAsTitle: string | null;
     defaultColumns: string[];
@@ -185,6 +187,9 @@ export function toClientField(name: string, field: Field): ClientField {
       if (field.maxRows !== undefined) out.maxRows = field.maxRows;
       break;
     }
+    case "richText":
+      if (field.blocks?.length) out.blocks = field.blocks.map(toClientBlock);
+      break;
     case "blocks":
       out.blocks = field.blocks.map(toClientBlock);
       if (field.minRows !== undefined) out.minRows = field.minRows;
@@ -208,6 +213,7 @@ export function toClientCollection(collection: AnyCollection, options: { schedul
     versions: versionsMax(collection) !== null,
     trash: collection.trash === true,
     scheduling: options.scheduling === true && collection.drafts !== false && !upload,
+    linkable: typeof collection.url === "function",
     upload: upload
       ? {
           mimeTypes: typeof upload === "object" && upload.mimeTypes ? [...upload.mimeTypes] : null,

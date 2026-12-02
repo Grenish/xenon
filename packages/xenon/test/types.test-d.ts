@@ -205,15 +205,23 @@ const nonUploads = defineCollection({ slug: "ordinary", upload: false, fields: {
 type UploadMetadata = {
   filename: string; mimeType: string; filesize: number; url: string;
   width?: number | null; height?: number | null;
+  focalX?: number | null; focalY?: number | null; blurDataURL?: string | null;
 };
 type UploadRead = Expect<Equal<InferCollectionData<typeof uploads>, {
   alt: string; caption?: string | null;
   filename: string; mimeType: string; filesize: number; url: string;
   width?: number | null; height?: number | null;
+  focalX?: number | null; focalY?: number | null; blurDataURL?: string | null;
 }>>;
 type ConfiguredUploadRead = Expect<Equal<InferCollectionData<typeof configuredUploads>, UploadMetadata>>;
-type UploadCreate = Expect<Equal<InferCreateInput<typeof uploads>, { alt: string; caption?: string | null }>>;
-type UploadUpdate = Expect<Equal<InferUpdateInput<typeof uploads>, { alt?: string; caption?: string | null }>>;
+type UploadCreate = Expect<Equal<InferCreateInput<typeof uploads>, {
+  alt: string; caption?: string | null;
+  focalX?: number | null; focalY?: number | null; blurDataURL?: string | null;
+}>>;
+type UploadUpdate = Expect<Equal<InferUpdateInput<typeof uploads>, {
+  alt?: string; caption?: string | null;
+  focalX?: number | null; focalY?: number | null; blurDataURL?: string | null;
+}>>;
 type NonUploadRead = Expect<Equal<InferCollectionData<typeof nonUploads>, { title?: string | null }>>;
 type UploadFullDocument = Expect<Equal<Pick<InferCollectionType<typeof uploads>, keyof SystemFields>, SystemFields>>;
 // @ts-expect-error Upload metadata is system managed, including filename.

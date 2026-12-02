@@ -8,7 +8,7 @@ import { Placeholder } from "@tiptap/extensions";
 import {
   RiArrowDownSLine, RiArrowGoBackLine, RiArrowGoForwardLine, RiBold, RiCodeBoxLine, RiCodeLine, RiCornerDownLeftLine,
   RiDoubleQuotesL, RiH1, RiH2, RiH3, RiImageAddLine, RiItalic, RiLink, RiLinkUnlink, RiListOrdered, RiListUnordered,
-  RiSeparator, RiStrikethrough, RiText, RiUnderline,
+  RiSeparator, RiStrikethrough, RiText, RiUnderline, RiArticleLine, RiPuzzle2Line, RiTable2, RiAddLine,
 } from "@remixicon/react";
 import { Button } from "../components/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuTrigger } from "../components/dropdown-menu";
@@ -17,14 +17,19 @@ import { Label } from "../components/label";
 import { Popover, PopoverContent, PopoverTrigger } from "../components/popover";
 import { Separator } from "../components/separator";
 import { Skeleton } from "../components/skeleton";
+import { Spinner } from "../components/spinner";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../components/tooltip";
 import { cn } from "../lib/utils";
 import { usePortalContainer } from "../lib/portal-container";
 import { useAdmin } from "../shared/admin-context";
 import { toPlainJson } from "../shared/plain";
+import type { ClientBlock } from "../shared/client-config";
+import type { DocSummary } from "../shared/services";
 import type { FieldInputProps } from "./field-types";
 import { MediaPicker } from "./media-picker";
+import { BlockDialog, EditorBlockNode, existingBlockTarget, newBlockTarget, RichTextBlocksContext, type BlockDialogTarget } from "./rich-text-blocks";
 import { EMPTY_RICH_TEXT, normalizeRichText, richTextExtensions } from "./rich-text-schema";
+import { insertTable, TableMenu } from "./rich-text-table";
 import { SlashCommand, SlashMenuStore, type SlashItem } from "./slash-command";
 
 type Icon = ComponentType<{ className?: string }>;
@@ -59,7 +64,7 @@ const MARKS: { name: string; label: string; shortcut?: string; icon: Icon; run(e
   { name: "code", label: "Inline code", shortcut: "⌘E", icon: RiCodeLine, run: (e) => e.chain().focus().toggleCode().run() },
 ];
 
-function slashItems(openImages: (() => void) | null): SlashItem[] {
+function slashItems(openImages: (() => void) | null, blocks: ClientBlock[], addBlock: (block: ClientBlock) => void): SlashItem[] {
   const items: SlashItem[] = [
     { id: "text", title: "Text", description: "Plain paragraph", group: "Basic blocks", keywords: ["paragraph", "p"], icon: RiText, run: (e) => e.chain().focus().setParagraph().run() },
     { id: "h1", title: "Heading 1", description: "Large section title", group: "Basic blocks", keywords: ["h1", "title"], icon: RiH1, run: (e) => e.chain().focus().setHeading({ level: 1 }).run() },
@@ -67,11 +72,15 @@ function slashItems(openImages: (() => void) | null): SlashItem[] {
     { id: "h3", title: "Heading 3", description: "Small section title", group: "Basic blocks", keywords: ["h3"], icon: RiH3, run: (e) => e.chain().focus().setHeading({ level: 3 }).run() },
     { id: "quote", title: "Quote", description: "Highlight a quotation", group: "Basic blocks", keywords: ["blockquote", "citation"], icon: RiDoubleQuotesL, run: (e) => e.chain().focus().setBlockquote().run() },
     { id: "code", title: "Code block", description: "Monospaced code snippet", group: "Basic blocks", keywords: ["pre", "snippet"], icon: RiCodeBoxLine, run: (e) => e.chain().focus().setCodeBlock().run() },
+    { id: "table", title: "Table", description: "Rows and columns", group: "Basic blocks", keywords: ["grid", "columns", "rows", "spreadsheet"], icon: RiTable2, run: (e) => insertTable(e) },
     { id: "bullet", title: "Bulleted list", description: "A simple list", group: "Lists", keywords: ["ul", "unordered", "bullet"], icon: RiListUnordered, run: (e) => e.chain().focus().toggleBulletList().run() },
     { id: "numbered", title: "Numbered list", description: "A list with numbers", group: "Lists", keywords: ["ol", "ordered", "number"], icon: RiListOrdered, run: (e) => e.chain().focus().toggleOrderedList().run() },
     { id: "divider", title: "Divider", description: "Separate sections", group: "Media", keywords: ["hr", "rule", "line", "separator"], icon: RiSeparator, run: (e) => e.chain().focus().setHorizontalRule().run() },
   ];
   if (openImages) items.push({ id: "image", title: "Image", description: "From your media library", group: "Media", keywords: ["picture", "photo", "media", "img"], icon: RiImageAddLine, run: () => openImages() });
+  for (const block of blocks) {
+    items.push({ id: `block:${block.slug}`, title: block.labels.singular, description: block.description ?? "Embedded block", group: "Blocks", keywords: ["block", "embed", block.slug], icon: RiPuzzle2Line, run: () => addBlock(block) });
+  }
   return items;
 }
 
@@ -105,38 +114,103 @@ function applyLink(editor: Editor, input: string): string | null {
   const href = normalizeUrl(input);
   if (href === null) return "Enter a web address, such as example.com or https://example.com.";
   if (href === "") editor.chain().focus().extendMarkRange("link").unsetLink().run();
-  else editor.chain().focus().extendMarkRange("link").setLink({ href }).run();
+  // A typed address replaces any document link.
+  else editor.chain().focus().extendMarkRange("link").setLink({ href, docId: null, docCollection: null } as { href: string }).run();
   return null;
+}
+
+/** Links to a document by id (#24): `href` is a snapshot the API refreshes from `url(doc)` on read. */
+function applyDocLink(editor: Editor, collection: string, doc: DocSummary): void {
+  if (!doc.href) return;
+  editor.chain().focus().extendMarkRange("link").setLink({ href: doc.href, docId: doc.id, docCollection: collection } as { href: string }).run();
+}
+
+/** Text that reads as an address rather than a page title to search for. */
+const looksLikeUrl = (value: string) => /[./:#@]/.test(value.trim());
+
+interface LinkSuggestion { collection: string; collectionLabel: string; doc: DocSummary }
+
+/** Documents of linkable collections (`url()` defined) matching `query`, a few per collection. */
+function useLinkSuggestions(query: string): { loading: boolean; items: LinkSuggestion[] } {
+  const { collections, services } = useAdmin();
+  const linkable = useMemo(() => collections.filter((c) => c.linkable), [collections]);
+  const [state, setState] = useState<{ query: string; items: LinkSuggestion[] }>({ query: "", items: [] });
+  const q = query.trim();
+  const active = linkable.length > 0 && q.length > 0 && !looksLikeUrl(q);
+  useEffect(() => {
+    if (!active) return;
+    let cancelled = false;
+    const timer = setTimeout(() => {
+      void Promise.all(linkable.map(async (c) => {
+        const result = await services.search({ collection: c.slug, query: q, limit: 5 }).catch(() => null);
+        return result?.ok ? result.data.docs.map((doc) => ({ collection: c.slug, collectionLabel: c.labels.singular, doc })) : [];
+      })).then((lists) => { if (!cancelled) setState({ query: q, items: lists.flat() }); });
+    }, 200);
+    return () => { cancelled = true; clearTimeout(timer); };
+  }, [active, q, linkable, services]);
+  if (!active) return { loading: false, items: [] };
+  return { loading: state.query !== q, items: state.query === q ? state.items : [] };
 }
 
 function LinkForm({ editor, onDone, autoFocus = true, compact = false }: { editor: Editor; onDone(): void; autoFocus?: boolean; compact?: boolean }) {
   const id = useId();
-  const existing = (editor.getAttributes("link").href as string | undefined) ?? "";
+  const { collections } = useAdmin();
+  const attrs = editor.getAttributes("link") as { href?: string; docId?: string | null; docCollection?: string | null };
+  const existing = attrs.href ?? "";
+  const linkedTo = attrs.docId && attrs.docCollection ? collections.find((c) => c.slug === attrs.docCollection) : undefined;
   const [value, setValue] = useState(existing);
   const [error, setError] = useState("");
+  const [active, setActive] = useState(0);
+  const suggestions = useLinkSuggestions(value === existing ? "" : value);
+  const canLink = collections.some((c) => c.linkable);
+  const highlighted = suggestions.items[active];
   function submit() {
+    if (highlighted?.doc.href) { applyDocLink(editor, highlighted.collection, highlighted.doc); onDone(); return; }
     const message = applyLink(editor, value);
     if (message) setError(message); else onDone();
   }
-  return <div className={cn("xe:flex xe:flex-col xe:gap-2", compact && "xe:w-72")}>
+  return <div className={cn("xe:flex xe:flex-col xe:gap-2", compact && "xe:w-80")}>
     {!compact ? <Label htmlFor={id}>Link</Label> : null}
     <div className="xe:flex xe:items-center xe:gap-1.5">
-      <Input id={id} value={value} autoFocus={autoFocus} placeholder="Paste or type a link" aria-label="Link address" aria-invalid={!!error}
-        className={cn(compact && "xe:h-8")} onChange={(event) => { setValue(event.target.value); setError(""); }}
-        onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); submit(); } else if (event.key === "Escape") { event.preventDefault(); onDone(); editor.commands.focus(); } }} />
+      <Input id={id} value={value} autoFocus={autoFocus} placeholder={canLink ? "Paste a link or search pages" : "Paste or type a link"} aria-label="Link address" aria-invalid={!!error}
+        role={canLink ? "combobox" : undefined} aria-expanded={canLink ? suggestions.items.length > 0 : undefined} aria-controls={canLink ? `${id}-pages` : undefined}
+        aria-activedescendant={highlighted ? `${id}-page-${active}` : undefined}
+        className={cn(compact && "xe:h-8")} onChange={(event) => { setValue(event.target.value); setError(""); setActive(0); }}
+        onKeyDown={(event) => {
+          if (event.key === "ArrowDown" && suggestions.items.length) { event.preventDefault(); setActive((i) => (i + 1) % suggestions.items.length); }
+          else if (event.key === "ArrowUp" && suggestions.items.length) { event.preventDefault(); setActive((i) => (i - 1 + suggestions.items.length) % suggestions.items.length); }
+          else if (event.key === "Enter") { event.preventDefault(); submit(); }
+          else if (event.key === "Escape") { event.preventDefault(); onDone(); editor.commands.focus(); }
+        }} />
       <Button type="button" size="icon-sm" variant="ghost" aria-label="Apply link" onClick={submit}><RiCornerDownLeftLine /></Button>
       {existing ? <Button type="button" size="icon-sm" variant="ghost" aria-label="Remove link" onClick={() => { editor.chain().focus().extendMarkRange("link").unsetLink().run(); onDone(); }}><RiLinkUnlink /></Button> : null}
     </div>
+    {linkedTo && value === existing ? <p className="xe:flex xe:items-center xe:gap-1.5 xe:text-xs xe:text-muted-foreground"><RiArticleLine className="xe:size-3.5" />Links to a {linkedTo.labels.singular.toLowerCase()}; the address follows its URL.</p> : null}
+    {suggestions.loading ? <p role="status" className="xe:flex xe:items-center xe:gap-2 xe:text-xs xe:text-muted-foreground"><Spinner className="xe:size-3" />Searching pages…</p> : null}
+    {suggestions.items.length ? <div id={`${id}-pages`} role="listbox" aria-label="Pages" className="xe:-mx-1 xe:flex xe:max-h-56 xe:flex-col xe:overflow-y-auto">
+      {suggestions.items.map((item, index) => <div key={`${item.collection}:${item.doc.id}`} id={`${id}-page-${index}`} role="option" aria-selected={index === active} aria-disabled={!item.doc.href}
+        onMouseMove={() => setActive(index)} onMouseDown={(event) => event.preventDefault()}
+        onClick={() => { if (item.doc.href) { applyDocLink(editor, item.collection, item.doc); onDone(); } }}
+        className={cn("xe:flex xe:cursor-pointer xe:items-center xe:gap-2 xe:rounded-md xe:px-2 xe:py-1.5", index === active && "xe:bg-accent", !item.doc.href && "xe:cursor-not-allowed xe:opacity-50")}>
+        <RiArticleLine className="xe:size-4 xe:shrink-0 xe:text-muted-foreground" />
+        <span className="xe:min-w-0 xe:flex-1"><span className="xe:block xe:truncate xe:text-sm">{item.doc.title}</span>
+          <span className="xe:block xe:truncate xe:text-xs xe:text-muted-foreground">{item.collectionLabel} · {item.doc.href ?? "No public URL"}</span></span>
+      </div>)}
+    </div> : !suggestions.loading && canLink && value.trim() && value !== existing && !looksLikeUrl(value) ? <p className="xe:text-xs xe:text-muted-foreground">No matching pages. Press Enter to use it as a web address.</p> : null}
     {error ? <p role="alert" className="xe:text-xs xe:text-destructive">{error}</p> : null}
   </div>;
 }
 
-function Toolbar({ editor, disabled, onImage, imageButton, canvas }: { editor: Editor; disabled?: boolean; onImage: (() => void) | null; imageButton: React.RefObject<HTMLButtonElement | null>; canvas?: boolean }) {
+function Toolbar({ editor, disabled, onImage, imageButton, canvas, blocks, onBlock, blockButton }: {
+  editor: Editor; disabled?: boolean; onImage: (() => void) | null; imageButton: React.RefObject<HTMLButtonElement | null>; canvas?: boolean;
+  blocks: ClientBlock[]; onBlock(block: ClientBlock): void; blockButton: React.RefObject<HTMLButtonElement | null>;
+}) {
   const [linkOpen, setLinkOpen] = useState(false);
   const state = useEditorState({ editor, selector: ({ editor: e }) => ({
     block: currentBlock(e).id,
     marks: MARKS.filter((mark) => e.isActive(mark.name)).map((mark) => mark.name),
     link: e.isActive("link"),
+    table: e.isActive("table"),
     undo: e.can().undo(), redo: e.can().redo(),
   }) });
   const block = BLOCK_TYPES.find((b) => b.id === state.block) ?? BLOCK_TYPES[0]!;
@@ -162,7 +236,16 @@ function Toolbar({ editor, disabled, onImage, imageButton, canvas }: { editor: E
       <PopoverContent className="xe:w-80">{linkOpen ? <LinkForm editor={editor} onDone={() => setLinkOpen(false)} /> : null}</PopoverContent>
     </Popover>
     {onImage ? <ToolButton label="Image" icon={RiImageAddLine} disabled={disabled} onClick={onImage} buttonRef={imageButton} /> : null}
+    <ToolButton label="Table" icon={RiTable2} disabled={disabled || state.table} onClick={() => insertTable(editor)} />
     <ToolButton label="Divider" icon={RiSeparator} disabled={disabled} onClick={() => editor.chain().focus().setHorizontalRule().run()} />
+    {blocks.length ? <DropdownMenu>
+      <Tooltip><TooltipTrigger render={<DropdownMenuTrigger disabled={disabled} render={<Button ref={blockButton} type="button" variant="ghost" size="sm" aria-label="Insert block"
+        onMouseDown={(event) => event.preventDefault()} className="xe:shrink-0 xe:gap-1 xe:px-2 xe:font-normal xe:text-muted-foreground xe:hover:text-foreground" />} />}>
+        <RiAddLine className="xe:size-4" />Block<RiArrowDownSLine className="xe:size-3.5" /></TooltipTrigger><TooltipContent>Insert a block</TooltipContent></Tooltip>
+      <DropdownMenuContent align="start" className="xe:w-56" finalFocus={false}>
+        <DropdownMenuGroup>{blocks.map((block) => <DropdownMenuItem key={block.slug} onClick={() => onBlock(block)}><RiPuzzle2Line />{block.labels.singular}</DropdownMenuItem>)}</DropdownMenuGroup>
+      </DropdownMenuContent>
+    </DropdownMenu> : null}
     <div className="xe:ml-auto xe:flex xe:shrink-0 xe:items-center xe:gap-0.5 xe:pl-2">
       <ToolButton label="Undo" shortcut="⌘Z" icon={RiArrowGoBackLine} disabled={disabled || !state.undo} onClick={() => editor.chain().focus().undo().run()} />
       <ToolButton label="Redo" shortcut="⌘⇧Z" icon={RiArrowGoForwardLine} disabled={disabled || !state.redo} onClick={() => editor.chain().focus().redo().run()} />
@@ -289,16 +372,30 @@ function SlashMenu({ store, container }: { store: SlashMenuStore; container: HTM
 
 /* ------------------------------------------------------------------ editor */
 
+/**
+ * The schema's extensions, with the block node's editor card. Built on first use: the block dialog
+ * renders a form that can contain this editor, so the modules import each other.
+ */
+let editorExtensions: typeof richTextExtensions | undefined;
+const getEditorExtensions = () => (editorExtensions ??= [...richTextExtensions.filter((extension) => extension.name !== "xenonBlock"), EditorBlockNode]);
+const NO_BLOCKS: ClientBlock[] = [];
+
 export function RichTextEditor(props: FieldInputProps) {
   const { collections } = useAdmin();
   const container = usePortalContainer();
   const disabled = props.disabled || props.field.admin.readOnly;
   const media = collections.find((collection) => collection.upload);
+  const blocks = props.field.blocks ?? NO_BLOCKS;
   const [imagesOpen, setImagesOpen] = useState(false);
+  const [blockTarget, setBlockTarget] = useState<BlockDialogTarget | null>(null);
   const imageButton = useRef<HTMLButtonElement>(null);
+  const blockButton = useRef<HTMLButtonElement>(null);
   const returnFocus = useRef<HTMLElement | null>(null);
   const openImagesRef = useRef<(() => void) | null>(null);
-  const store = useMemo(() => new SlashMenuStore(() => slashItems(openImagesRef.current ? () => openImagesRef.current?.() : null)), []);
+  const addBlockRef = useRef<(block: ClientBlock) => void>(() => {});
+  const blocksRef = useRef(blocks);
+  blocksRef.current = blocks;
+  const store = useMemo(() => new SlashMenuStore(() => slashItems(openImagesRef.current ? () => openImagesRef.current?.() : null, blocksRef.current, (block) => addBlockRef.current(block))), []);
   const placeholder = props.field.admin.placeholder ?? "Start writing, or press / for blocks…";
   const canvas = props.variant === "canvas";
   const contentClass = canvas ? "xe-prose xe-prose-lg xe:min-h-[50vh] xe:pt-6 xe:pb-24 xe:outline-none" : "xe-prose xe:min-h-72 xe:px-5 xe:py-4 xe:outline-none";
@@ -306,7 +403,7 @@ export function RichTextEditor(props: FieldInputProps) {
   const editor = useEditor({
     immediatelyRender: false,
     extensions: [
-      ...richTextExtensions,
+      ...getEditorExtensions(),
       Placeholder.configure({
         placeholder: ({ editor: e, node }) => e.isEmpty ? placeholder : node.type.name === "heading" ? `Heading ${node.attrs.level}` : "Press / for blocks",
       }),
@@ -330,9 +427,15 @@ export function RichTextEditor(props: FieldInputProps) {
   // ⌘K with text selected opens the link field instead of the command palette.
   const [linking, setLinking] = useState(false);
 
+  const blocksContext = useMemo(() => ({
+    blocks, disabled: !!disabled,
+    edit: (pos: number) => { if (!editor) return; returnFocus.current = editor.view.dom; setBlockTarget(existingBlockTarget(editor, blocks, pos)); },
+  }), [blocks, disabled, editor]);
+
   if (!editor) return <Skeleton className={canvas ? "xe:h-[50vh] xe:w-full" : "xe:h-80 xe:w-full"} />;
   const openImages = media ? () => { returnFocus.current = imageButton.current; setImagesOpen(true); } : null;
   openImagesRef.current = media ? () => { returnFocus.current = editor.view.dom; setImagesOpen(true); } : null;
+  addBlockRef.current = (block) => { returnFocus.current = editor.view.dom; setBlockTarget(newBlockTarget(block)); };
 
   return <div data-invalid={props["aria-invalid"] || undefined}
     onKeyDownCapture={(event) => {
@@ -341,12 +444,20 @@ export function RichTextEditor(props: FieldInputProps) {
       }
     }}
     className={canvas ? "" : "xe:rounded-md xe:border xe:border-input xe:bg-card xe:transition-[border-color,box-shadow] xe:focus-within:border-foreground/25 xe:focus-within:ring-[3px] xe:focus-within:ring-ring/60 xe:data-invalid:border-destructive"}>
-    <Toolbar editor={editor} disabled={disabled} onImage={openImages} imageButton={imageButton} canvas={canvas} />
-    <EditorContent editor={editor} />
+    <Toolbar editor={editor} disabled={disabled} onImage={openImages} imageButton={imageButton} canvas={canvas}
+      blocks={blocks} blockButton={blockButton} onBlock={(block) => { returnFocus.current = blockButton.current; setBlockTarget(newBlockTarget(block)); }} />
+    <TableMenu editor={editor} disabled={disabled} canvas={canvas} />
+    <RichTextBlocksContext.Provider value={blocksContext}><EditorContent editor={editor} /></RichTextBlocksContext.Provider>
+    <BlockDialog editor={editor} target={blockTarget} onClose={() => setBlockTarget(null)} returnFocus={returnFocus} />
     {container && !disabled ? <SelectionMenu editor={editor} container={container} linking={linking} setLinking={setLinking} /> : null}
     {container ? <SlashMenu store={store} container={container} /> : null}
     {media ? <MediaPicker returnFocus={returnFocus} open={imagesOpen} onOpenChange={setImagesOpen} collection={media.slug} imagesOnly onChoose={(docs) => {
-      const doc = docs[0]; if (doc?.url) editor.chain().focus().setImage({ src: doc.url, alt: doc.title }).run();
+      const doc = docs[0];
+      // Size, placeholder and focal point come along now; the API keeps them in sync with the media document on read.
+      if (doc?.url) editor.chain().focus().setImage({
+        src: doc.url, alt: doc.alt || doc.title, mediaId: doc.id, mediaCollection: media.slug,
+        width: doc.width ?? null, height: doc.height ?? null, blurDataURL: doc.blurDataURL ?? null, focalX: doc.focalX ?? null, focalY: doc.focalY ?? null,
+      } as { src: string; alt?: string }).run();
     }} /> : null}
   </div>;
 }

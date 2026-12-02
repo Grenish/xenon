@@ -78,6 +78,31 @@ export {
   WEBHOOK_SIGNATURE_HEADER,
 } from "./core/webhook-signature";
 export type { SignedWebhookPayload, VerifyWebhookSignatureOptions } from "./core/webhook-signature";
+export {
+  buildImageUrl,
+  buildSrcSet,
+  cloudflareImageLoader,
+  DEFAULT_IMAGE_WIDTHS,
+  formatObjectPosition,
+  getImageProps,
+  imgixImageLoader,
+  vercelImageLoader,
+} from "./core/image";
+export type {
+  BuildImageUrlOptions,
+  BuildSrcSetOptions,
+  CloudflareImageLoaderOptions,
+  GetImagePropsOptions,
+  ImageFit,
+  ImageFormat,
+  ImageLoader,
+  ImageTransformParams,
+  ImgixImageLoaderOptions,
+  VercelImageLoaderOptions,
+  XenonImageProps,
+  XenonImageSource,
+  XenonImageStyle,
+} from "./core/image";
 export type * from "./core/types";
 export type * from "./adapters/types";
 export { SlugConflictError, UniqueConflictError, UpdateConflictError } from "./adapters/types";

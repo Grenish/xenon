@@ -38,6 +38,7 @@ The function performs light runtime verification of the schema structure and pre
 | `slugFrom` | `string` | `undefined` | Key of a declared `text` field used to derive document slugs. |
 | `drafts` | `boolean` | `true` | Enables draft saving and publishing workflows. Ignored on upload collections. |
 | `upload` | `boolean \| UploadConfig` | `false` | Enables binary asset management and injects system media fields. |
+| `url` | `(doc) => string \| null \| undefined` | `undefined` | A document's public URL. Rich text links to a document follow it when the slug changes. See [Rich text](/docs/guides/rich-text#links-to-documents). |
 | `admin` | `CollectionAdminOptions` | `{}` | `useAsTitle`, `defaultColumns`, `group` and `description` for the admin's list and sidebar. |
 | `access` | `CollectionAccess` | Default rules | Authorization callback functions for CRUD operations. |
 

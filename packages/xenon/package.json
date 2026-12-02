@@ -44,6 +44,10 @@
       "types": "./dist/next.d.ts",
       "import": "./dist/next.js"
     },
+    "./next/image": {
+      "types": "./dist/next/image.d.ts",
+      "import": "./dist/next/image.js"
+    },
     "./next-client": {
       "types": "./dist/next-client.d.ts",
       "import": "./dist/next-client.js"
@@ -124,6 +128,7 @@
     "@base-ui/react": "^1.9.0",
     "@remixicon/react": "^4.9.0",
     "@tiptap/extension-image": "^3.34.0",
+    "@tiptap/extension-table": "^3.34.0",
     "@tiptap/extensions": "^3.34.0",
     "@tiptap/pm": "^3.34.0",
     "@tiptap/react": "^3.34.0",

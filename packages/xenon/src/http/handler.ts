@@ -651,15 +651,16 @@ export async function handleApiSegments(
 
     const collection = slug ? xenon.getCollection(slug) : undefined;
     const isPresignRoute = segments.length === 2 && (id === "_presign" || id === "_complete");
+    const isReferencesRoute = action === "references" && Boolean(id) && segments.length === 3;
     if (
       !collection ||
       segments.length > 3 ||
-      (action && (action !== "unpublish" || request.method !== "POST")) ||
+      (action && !(action === "unpublish" && request.method === "POST") && !(isReferencesRoute && (request.method === "GET" || request.method === "HEAD"))) ||
       (isPresignRoute && request.method !== "POST")
     ) {
       throw new XenonError("NOT_FOUND", "Route not found.");
     }
-    if (isPresignRoute) noStoreOnError = true;
+    if (isPresignRoute || isReferencesRoute) noStoreOnError = true;
     const isRead = request.method === "GET" || request.method === "HEAD";
     const user = await xenon.getUser(request.headers);
     if (!isRead && user && !/^Bearer\s+.+$/i.test(request.headers.get("authorization") ?? "")) {
@@ -671,6 +672,27 @@ export async function handleApiSegments(
     switch (request.method) {
       case "GET":
       case "HEAD": {
+        if (isReferencesRoute && id) {
+          if (!user) throw new XenonError("UNAUTHORIZED", "Authentication required.");
+          const rawLimit = params.get("limit");
+          let limit: number | undefined;
+          if (rawLimit !== null) {
+            if (!/^\d+$/.test(rawLimit) || Number(rawLimit) < 1) {
+              throw new XenonError("BAD_REQUEST", "limit must be a positive integer.");
+            }
+            limit = Number(rawLimit);
+          }
+          const refs = await xenon.mediaReferences(collection.slug, id, { user, overrideAccess: false, limit });
+          const headers = new Headers({
+            "cache-control": PRIVATE_NO_STORE,
+            vary: "Authorization, Cookie",
+          });
+          if (request.method === "HEAD") {
+            headers.set("content-type", "application/json; charset=utf-8");
+            return new Response(null, { status: 200, headers });
+          }
+          return Response.json(refs, { status: 200, headers });
+        }
         const lookup = (s: string) => xenon.getCollection(s);
         if (!id) {
           const parsed = parseQuery(params, collection, lookup);

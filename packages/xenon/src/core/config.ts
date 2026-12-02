@@ -1,6 +1,6 @@
 import type { AnyGlobal } from "./global";
 import { validateGlobalsConfig } from "./global";
-import type { AnyCollection, Field, XenonAuthConfig, XenonConfig, XenonConfigInput } from "./types";
+import type { AnyBlock, AnyCollection, Field, XenonAuthConfig, XenonConfig, XenonConfigInput } from "./types";
 import { SYSTEM_KEYS, UPLOAD_KEYS } from "./types";
 import { MIN_AUTOSAVE_INTERVAL } from "./collection";
 import { CONDITION_OPERATORS } from "./condition";
@@ -185,15 +185,15 @@ function validateFields(
       case "blocks": {
         validateRows(slug, at, field);
         if (field.blocks.length === 0) fail(slug, at, `blocks fields need at least one block.`);
-        const seen = new Set<string>();
-        for (const block of field.blocks) {
-          if (typeof block.slug !== "string" || !BLOCK_SLUG_RE.test(block.slug)) {
-            fail(slug, at, `invalid block slug "${String(block.slug)}": use letters, digits, "-" and "_", starting with a letter.`);
-          }
-          if (seen.has(block.slug)) fail(slug, at, `duplicate block slug "${block.slug}".`);
-          seen.add(block.slug);
-          validateFields(slug, block.fields as Record<string, Field>, `${at}[${block.slug}]`, BLOCK_KEYS, bySlug, true);
-        }
+        validateBlockList(slug, at, field.blocks, BLOCK_KEYS, bySlug);
+        break;
+      }
+      case "richText": {
+        const blocks = (field as { blocks?: unknown }).blocks;
+        if (blocks === undefined) break;
+        if (!Array.isArray(blocks)) fail(slug, at, `richText blocks must be an array of defineBlock() blocks.`);
+        validateBlockList(slug, at, blocks as readonly AnyBlock[], new Set(), bySlug);
+        for (const block of blocks as readonly AnyBlock[]) assertPlainBlockFields(slug, `${at}[${block.slug}]`, block.fields as Record<string, Field>);
         break;
       }
     }
@@ -202,6 +202,35 @@ function validateFields(
       const error = validateFieldValue(field, field.defaultValue);
       if (error) fail(slug, at, `invalid defaultValue: ${error}`);
     }
+  }
+}
+
+function validateBlockList(slug: string, at: string, blocks: readonly AnyBlock[], reserved: Set<string>, bySlug: Map<string, AnyCollection>): void {
+  const seen = new Set<string>();
+  for (const block of blocks) {
+    if (typeof block !== "object" || block === null || typeof block.fields !== "object") {
+      fail(slug, at, `not a block: use defineBlock().`);
+    }
+    if (typeof block.slug !== "string" || !BLOCK_SLUG_RE.test(block.slug)) {
+      fail(slug, at, `invalid block slug "${String(block.slug)}": use letters, digits, "-" and "_", starting with a letter.`);
+    }
+    if (seen.has(block.slug)) fail(slug, at, `duplicate block slug "${block.slug}".`);
+    seen.add(block.slug);
+    validateFields(slug, block.fields as Record<string, Field>, `${at}[${block.slug}]`, reserved, bySlug, true);
+  }
+}
+
+/**
+ * Blocks embedded in rich text are plain data inside one JSON value: field hooks and field-level
+ * access don't run there, so they're rejected instead of being silently ignored.
+ */
+function assertPlainBlockFields(slug: string, at: string, fields: Record<string, Field>): void {
+  for (const [key, field] of Object.entries(fields)) {
+    const path = `${at}.${key}`;
+    if ((field as { hooks?: unknown }).hooks !== undefined) fail(slug, path, `field hooks aren't supported inside rich text blocks.`);
+    if ((field as { access?: unknown }).access !== undefined) fail(slug, path, `field access isn't supported inside rich text blocks.`);
+    if (field.type === "group" || field.type === "array") assertPlainBlockFields(slug, path, field.fields as Record<string, Field>);
+    if (field.type === "blocks") for (const b of field.blocks) assertPlainBlockFields(slug, `${path}[${b.slug}]`, b.fields as Record<string, Field>);
   }
 }
 
@@ -229,6 +258,9 @@ function validateCollection(c: AnyCollection, bySlug: Map<string, AnyCollection>
   }
   if (c.admin?.previewUrl !== undefined && typeof c.admin.previewUrl !== "function") {
     fail(slug, null, `admin.previewUrl must be a function.`);
+  }
+  if (c.url !== undefined && typeof c.url !== "function") {
+    fail(slug, null, `url must be a function that returns the document's public URL.`);
   }
   validateVersioning(c);
 }
