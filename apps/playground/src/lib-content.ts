@@ -1,22 +1,24 @@
 import { cacheLife, cacheTag } from "next/cache";
 import { getXenon, xenonTags } from "xenon-cms/next";
 import { findRedirect } from "xenon-cms/plugins";
-import config, { type Post } from "@/xenon.config";
+import config from "@/xenon.config";
+
+const termTitle = { select: { title: true } } as const;
 
 /** Published posts via the Local API — cached, and invalidated automatically when editors publish. */
 export async function getPublishedPosts() {
   "use cache";
-  cacheTag(xenonTags.collection("posts"));
+  cacheTag(xenonTags.collection("posts"), xenonTags.collection("categories"));
   cacheLife("max");
-  const { docs } = await getXenon(config).find({ collection: "posts", sort: "-createdAt", limit: 20 });
-  return docs as Post[];
+  const { docs } = await getXenon(config).find({ collection: "posts", sort: "-createdAt", limit: 20, populate: { category: termTitle } });
+  return docs;
 }
 
 export async function getPost(slug: string) {
   "use cache";
-  cacheTag(xenonTags.collection("posts"));
+  cacheTag(xenonTags.collection("posts"), xenonTags.collection("categories"), xenonTags.collection("tags"));
   cacheLife("max");
-  return (await getXenon(config).findBySlug({ collection: "posts", slug })) as Post | null;
+  return getXenon(config).findBySlug({ collection: "posts", slug, populate: { category: termTitle, tags: termTitle } });
 }
 
 export async function getMediaUrl(id: string | null | undefined) {

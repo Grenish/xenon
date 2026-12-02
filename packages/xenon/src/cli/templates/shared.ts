@@ -130,8 +130,8 @@ export function renderXenonConfig(options: { db: DatabaseChoice; adminPath: stri
   defineCollection,
   defineConfig,
   media,
+  relation,
   richText,
-  select,
   text,
   textarea,
 } from "xenon-cms";
@@ -147,6 +147,23 @@ export const mediaCollection = defineCollection({
   },
 });
 
+export const categories = defineCollection({
+  slug: "categories",
+  labels: { singular: "Category", plural: "Categories" },
+  slugFrom: "title",
+  drafts: false,
+  admin: { useAsTitle: "title", group: "Taxonomy" },
+  fields: { title: text({ required: true }) },
+});
+
+export const tags = defineCollection({
+  slug: "tags",
+  slugFrom: "title",
+  drafts: false,
+  admin: { useAsTitle: "title", group: "Taxonomy" },
+  fields: { title: text({ required: true }) },
+});
+
 export const posts = defineCollection({
   slug: "posts",
   slugFrom: "title",
@@ -154,7 +171,8 @@ export const posts = defineCollection({
   fields: {
     title: text({ required: true, maxLength: 200 }),
     excerpt: textarea(),
-    category: select({ options: ["news", "guide", "release"], defaultValue: "news" }),
+    category: relation({ relationTo: "categories", admin: { position: "sidebar" } }),
+    tags: relation({ relationTo: "tags", hasMany: true, admin: { position: "sidebar" } }),
     featured: boolean({ defaultValue: false }),
     cover: media({ relationTo: "media" }),
     body: richText(),
@@ -165,7 +183,7 @@ export type Post = InferCollectionType<typeof posts>;
 export type Media = InferCollectionType<typeof mediaCollection>;
 
 export default defineConfig({
-  collections: [posts, mediaCollection],
+  collections: [posts, mediaCollection, categories, tags],
 ${dbLine}
   storage: new LocalStorageAdapter({ directory: ".xenon/uploads" }),
 ${extraConfig.length ? `${extraConfig.join("\n")}\n` : ""}  auth: {

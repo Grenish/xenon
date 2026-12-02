@@ -1,5 +1,5 @@
 import type { BetterAuthPlugin } from "better-auth";
-import { matchesOperators, matchesWhere } from "../adapters/match";
+import { matchesOperators } from "../adapters/match";
 import type { DatabaseAdapter, DocumentRecord, StorageAdapter, Where, WhereOperators } from "../adapters/types";
 import { SlugConflictError, UniqueConflictError, UpdateConflictError } from "../adapters/types";
 import { createXenonAuth, resolveSecret, resolveUser } from "../auth";
@@ -16,7 +16,7 @@ import type { HookBaseArgs, HookContext, HookOperation } from "../core/hooks";
 import type { AccessArgs, AnyCollection, Field, XenonConfig, XenonUser } from "../core/types";
 import { UPLOAD_KEYS } from "../core/types";
 import { type ValidationMode, validateCollectionData } from "../core/validation";
-import { andWhere, evaluateAccess } from "./access";
+import { andWhere, evaluateAccess, matchesCreateFilter } from "./access";
 import { createApiKeyMethods } from "./api-keys";
 import { emitCmsEvent, resolveCallSource, type CmsWriteEvent, type TaggedCallContext } from "./events";
 import { assertQueryable, deniedFields, hasFieldAccess, restoreDenied, stripFields, withoutDenied } from "./field-access";
@@ -287,19 +287,7 @@ export function createXenon<Cfg extends XenonConfig>(
 
   /** A create's `Where` access result must match the data being stored. */
   function assertCreateMatches(collection: AnyCollection, filter: Where | null, data: AnyDoc, ctx: CallContext) {
-    if (!filter) return;
-    const now = new Date();
-    const record: DocumentRecord = {
-      id: "",
-      collection: collection.slug,
-      slug: null,
-      status: "draft",
-      data: readFields(collection.fields, data, loc, ctx.locale === "all" ? { locale: loc?.defaultLocale, fallbackLocale: false } : ctx),
-      draftData: null,
-      createdAt: now,
-      updatedAt: now,
-    };
-    if (!matchesWhere(record, filter, "published")) {
+    if (filter && !matchesCreateFilter(collection, filter, data, loc, ctx)) {
       throw ctx.user
         ? new XenonError("FORBIDDEN", `You are not allowed to create this document in "${collection.slug}".`)
         : new XenonError("UNAUTHORIZED", "Authentication required.");

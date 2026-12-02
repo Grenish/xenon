@@ -1,4 +1,5 @@
 import { isXenonError, XenonError } from "../core/errors";
+import { localesOf } from "../core/localization";
 import { getGlobal } from "../core/global";
 import { isKnownRole } from "../core/roles";
 import {
@@ -14,6 +15,7 @@ import type { AiTask, AnyCollection, ApiKeyScopes, AuditAction, WebhookDeliveryS
 import { type DocumentRecord, SlugConflictError, type Where } from "../adapters/types";
 import { resolveSecret, toRole } from "../auth";
 import { runAiFieldAction } from "../server/ai";
+import { evaluateAccess, matchesCreateFilter } from "../server/access";
 import { CALL_SOURCE } from "../server/events";
 import { findGlobalRecord } from "../server/globals";
 import { signPresenceToken } from "../server/presence";
@@ -170,6 +172,23 @@ export function actionErrorStatus(code: string): number {
 
 export function titleFieldKey(collection: AnyCollection): string | undefined {
   return collection.admin?.useAsTitle ?? Object.entries(collection.fields).find(([, f]) => f.type === "text")?.[0];
+}
+
+/** A picker can suggest creation only for a title the current user can write. The save rechecks access. */
+async function canCreateFromPicker(config: XenonConfig, collection: AnyCollection, user: XenonUser, data: Record<string, unknown>): Promise<boolean> {
+  const key = titleFieldKey(collection);
+  const field = key && collection.fields[key];
+  if (!field || field.type !== "text" || collection.upload) return false;
+  const args = { user, data };
+  try {
+    const access = await evaluateAccess("collections", collection.slug, collection.access?.create, "create", args, false);
+    if (access !== true && !matchesCreateFilter(collection, access, data, localesOf(config.localization), { locale: "all" })) return false;
+    if (field.access?.read && !await field.access.read({ user, doc: data })) return false;
+    return !field.access?.create || await field.access.create(args);
+  } catch (error) {
+    if (isXenonError(error) && (error.code === "FORBIDDEN" || error.code === "UNAUTHORIZED")) return false;
+    throw error;
+  }
 }
 
 export function summaryTitle(collection: AnyCollection, data: Record<string, unknown>): string {
@@ -733,6 +752,7 @@ export async function dispatchAdminActionWithHeaders(
         return {
           result: ok<SearchResult>({
             docs: res.docs.map((d) => toSummary(collection, d as Record<string, unknown>)),
+            ...(input.createData ? { canCreate: await canCreateFromPicker(config, collection, user, input.createData) } : {}),
             totalDocs: res.totalDocs,
             page: res.page,
             hasNextPage: res.hasNextPage,

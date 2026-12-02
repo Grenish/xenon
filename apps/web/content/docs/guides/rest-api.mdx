@@ -32,8 +32,8 @@ The REST API exposes the following endpoints for each declared collection:
 Filter and paginate results using URL query parameters:
 
 ```bash
-# Query with filter and pagination
-curl "https://example.com/api/xenon/posts?where[category][equals]=news&page=1&limit=10"
+# CATEGORY_ID holds the ID from a document in the categories collection.
+curl --globoff "https://example.com/api/xenon/posts?where[category][equals]=${CATEGORY_ID}&page=1&limit=10"
 ```
 
 - `where[field][operator]=value`: Filter documents by field value.

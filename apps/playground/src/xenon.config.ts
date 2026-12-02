@@ -19,7 +19,7 @@ import {
   textarea,
   url,
 } from "xenon-cms";
-import type { InferCollectionType } from "xenon-cms";
+import type { CollectionBySlug, InferCollectionType } from "xenon-cms";
 import { pgliteAdapter } from "xenon-cms/pglite";
 import { postgresAdapter } from "xenon-cms/postgres";
 import { LocalStorageAdapter } from "xenon-cms/storage/local";
@@ -52,6 +52,24 @@ const cta = defineBlock({
   fields: { label: text({ required: true }), href: url({ required: true }) },
 });
 
+/** Editors manage categories and tags in the admin; posts link to them (and can create new ones inline). */
+const categories = defineCollection({
+  slug: "categories",
+  labels: { singular: "Category", plural: "Categories" },
+  slugFrom: "title",
+  drafts: false,
+  admin: { useAsTitle: "title", group: "Taxonomy" },
+  fields: { title: text({ required: true, maxLength: 80, localized: true }), description: textarea({ localized: true }) },
+});
+
+const tags = defineCollection({
+  slug: "tags",
+  slugFrom: "title",
+  drafts: false,
+  admin: { useAsTitle: "title", group: "Taxonomy" },
+  fields: { title: text({ required: true, maxLength: 60 }) },
+});
+
 const posts = defineCollection({
   slug: "posts",
   slugFrom: "title",
@@ -63,8 +81,8 @@ const posts = defineCollection({
   fields: {
     title: text({ localized: true, required: true, maxLength: 200 }),
     excerpt: textarea({ localized: true }),
-    category: select({ options: ["news", "guide", "release"], required: true }),
-    tags: select({ options: ["typescript", "nextjs", "cms"], hasMany: true }),
+    category: relation({ relationTo: "categories", required: true, admin: { position: "sidebar" } }),
+    tags: relation({ relationTo: "tags", hasMany: true, admin: { position: "sidebar" } }),
     featured: boolean({ defaultValue: false }),
     readingTime: number({ integer: true, min: 0 }),
     // A custom admin input (#27): registered as "color-picker" in app/admin/[[...segments]]/page.tsx.
@@ -138,7 +156,7 @@ export type Page = InferCollectionType<typeof pages>;
 export type Media = InferCollectionType<typeof mediaCollection>;
 
 const config = defineConfig({
-  collections: [posts, pages, mediaCollection],
+  collections: [posts, pages, mediaCollection, categories, tags],
   localization: {
     defaultLocale: "en",
     locales: [{ code: "en", label: "English" }, { code: "fr", label: "Français" }],
@@ -164,4 +182,4 @@ const config = defineConfig({
 export default config;
 
 /** A post as the Local API returns it, including the `seo` group the plugin adds. */
-export type Post = InferCollectionType<(typeof config)["collections"][0]>;
+export type Post = InferCollectionType<CollectionBySlug<typeof config, "posts">>;

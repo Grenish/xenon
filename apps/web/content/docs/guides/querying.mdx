@@ -47,7 +47,7 @@ Queries multiple documents with filtering, sorting, and pagination.
 ```ts
 const result = await getXenon(config).find({
   collection: "posts",
-  where: { category: { equals: "engineering" } },
+  where: { category: { equals: categoryId } }, // ID of the related category
   sort: "-createdAt",
   limit: 20,
   page: 1,
@@ -90,7 +90,7 @@ Filter documents using field conditions, comparison operators, and boolean logic
 const filtered = await getXenon(config).find({
   collection: "posts",
   where: {
-    category: { in: ["engineering", "design"] },
+    category: { in: categoryIds }, // IDs of the categories to include
     readingTime: { lte: 10 },
     and: [
       { status: { equals: "published" } },

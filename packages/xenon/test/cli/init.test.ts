@@ -83,6 +83,8 @@ describe("xenon-cms init framework detection and scaffolding", () => {
     const configSrc = readFileSync(join(dir, "src/xenon.config.ts"), "utf8");
     expect(configSrc).toContain('import { pgliteAdapter } from "xenon-cms/pglite"');
     expect(configSrc).toContain('dataDir: ".xenon/pgdata"');
+    expect(configSrc).toContain('category: relation({ relationTo: "categories"');
+    expect(configSrc).toContain('tags: relation({ relationTo: "tags", hasMany: true');
 
     const apiSrc = readFileSync(join(dir, "src/app/api/xenon/[...slug]/route.ts"), "utf8");
     expect(apiSrc).toContain('import config from "@/xenon.config"');

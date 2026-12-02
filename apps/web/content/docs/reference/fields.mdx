@@ -150,6 +150,9 @@ author: relation({ relationTo: "authors", hasMany: false })
 | --- | --- | --- | --- |
 | `relationTo` | `string` | Required | Slug of any declared collection. |
 | `hasMany` | `boolean` | `false` | When true, produces an array of document ID strings. |
+| `admin.allowCreate` | `boolean` | `true` | Offer inline creation from the typed title when the editor has create access and the target can be filled from a text title alone. |
+
+Choosing **Create “…”** publishes the related document immediately and selects it in the current form. A localized title uses the target’s default content locale. Use `admin: { allowCreate: false }` to restrict the picker to existing documents. Editors can manage the target documents from the collection list.
 
 Produces `string` (doc id) or `string[]` when `hasMany: true`.
 

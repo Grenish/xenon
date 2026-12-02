@@ -46,7 +46,7 @@ bun add @electric-sql/pglite   # embedded Postgres (local dev, tests)
 
 ```ts
 // src/xenon.config.ts
-import { defineCollection, defineConfig, media, relation, richText, select, text, textarea } from "xenon-cms";
+import { defineCollection, defineConfig, media, relation, richText, text, textarea } from "xenon-cms";
 import type { InferCollectionType } from "xenon-cms";
 import { pgliteAdapter } from "xenon-cms/pglite";
 import { LocalStorageAdapter } from "xenon-cms/storage/local";
@@ -57,13 +57,20 @@ const images = defineCollection({
   fields: { alt: text({ required: true }), caption: textarea() },
 });
 
+const categories = defineCollection({
+  slug: "categories",
+  slugFrom: "title",
+  drafts: false,
+  fields: { title: text({ required: true }) },
+});
+
 const posts = defineCollection({
   slug: "posts",
   slugFrom: "title", // fills document.slug
   admin: { useAsTitle: "title" },
   fields: {
     title: text({ required: true, maxLength: 200 }),
-    category: select({ options: ["news", "guide"], required: true }),
+    category: relation({ relationTo: "categories", required: true }),
     body: richText(),
     cover: media({ relationTo: "media" }),
     related: relation({ relationTo: "posts", hasMany: true }),
@@ -73,7 +80,7 @@ const posts = defineCollection({
 export type Post = InferCollectionType<typeof posts>;
 
 export default defineConfig({
-  collections: [posts, images],
+  collections: [posts, images, categories],
   db: pgliteAdapter({ dataDir: ".xenon/pgdata" }),
   storage: new LocalStorageAdapter({ directory: ".xenon/uploads" }),
 });
@@ -294,16 +301,17 @@ import config from "@/xenon.config";
 
 const xenon = getXenon(config);
 
+const category = await xenon.create({ collection: "categories", data: { title: "Guides" } });
 const { docs, totalDocs, hasNextPage } = await xenon.find({
   collection: "posts",
-  where: { category: { equals: "guide" } },
+  where: { category: { equals: category.id } },
   sort: "-createdAt",
   limit: 10,
 });
 const post = await xenon.findBySlug({ collection: "posts", slug: "hello" });
 const same = await xenon.findById({ collection: "posts", id: post!.id, draft: true }); // working copy
 
-await xenon.create({ collection: "posts", data: { title: "Hi", category: "news" }, draft: true });
+await xenon.create({ collection: "posts", data: { title: "Hi", category: category.id }, draft: true });
 await xenon.update({ collection: "posts", id, data: { title: "Hello" } }); // publishes
 await xenon.unpublish({ collection: "posts", id });
 await xenon.delete({ collection: "posts", id });

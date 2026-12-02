@@ -103,6 +103,8 @@ export interface SearchInput {
   imagesOnly?: boolean;
   page?: number;
   limit?: number;
+  /** A relation picker may check whether the editor can create this proposed document. */
+  createData?: Record<string, unknown>;
   /** Resolve exactly these ids (order preserved, missing ids omitted). */
   ids?: string[];
 }
@@ -115,6 +117,7 @@ export function documentSummaryTitle(data: Record<string, unknown>, titleKey: st
 }
 
 export interface SearchResult {
+  canCreate?: boolean;
   docs: DocSummary[];
   totalDocs: number;
   page: number;
@@ -169,6 +172,11 @@ export interface AdminServices {
   unpublishGlobal(input: { slug: string }): Promise<ActionResult<AdminDoc>>;
   /** Resolve a signed Live Preview URL for a collection document or global. */
   previewUrl?(input: { kind: "collection" | "global"; slug: string; id?: string; data?: Record<string, unknown>; docSlug?: string | null }): Promise<ActionResult<PreviewInfo | null>>;
+  /**
+   * Creates (and publishes) a document from a relation picker, e.g. a new tag while writing a post.
+   * Unlike `save`, the current view isn't refreshed, so the form being edited keeps its state.
+   */
+  quickCreate?(input: { collection: string; data: Record<string, unknown> }): Promise<ActionResult<AdminDoc | null>>;
   /** Invoke an opt-in server-side AI field action (#28). Only usable when `config.ai` is configured. */
   aiGenerate?(input: {
     kind: "collection" | "global";

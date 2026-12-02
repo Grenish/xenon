@@ -2,9 +2,12 @@
  * Collection / global access evaluation (#19): access functions may return `boolean | Where`, and
  * API keys may be scoped to operations per collection / global.
  */
+import { matchesWhere } from "../adapters/match";
 import type { Where } from "../adapters/types";
 import { XenonError } from "../core/errors";
-import type { AccessArgs, AccessFn, AccessResult, XenonUser } from "../core/types";
+import type { LocaleOptions, Locales } from "../core/localization";
+import type { AccessArgs, AccessFn, AccessResult, AnyCollection, XenonUser } from "../core/types";
+import { readFields } from "./localized-data";
 
 export type AccessOp = "read" | "create" | "update" | "delete";
 
@@ -53,6 +56,21 @@ export async function evaluateAccess(
   }
   if (!allowed) throw denied(user, op, slug);
   return result as true | Where;
+}
+
+/** Evaluate a row-level create rule against the proposed document, including defaults and localized values. */
+export function matchesCreateFilter(collection: AnyCollection, filter: Where, data: Record<string, unknown>, loc: Locales | undefined, ctx: LocaleOptions): boolean {
+  const now = new Date();
+  return matchesWhere({
+    id: "",
+    collection: collection.slug,
+    slug: null,
+    status: "draft",
+    data: readFields(collection.fields, data, loc, ctx.locale === "all" ? { locale: loc?.defaultLocale, fallbackLocale: false } : ctx),
+    draftData: null,
+    createdAt: now,
+    updatedAt: now,
+  }, filter, "published");
 }
 
 /** `a AND b`, skipping missing parts. */

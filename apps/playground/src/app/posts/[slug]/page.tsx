@@ -55,11 +55,13 @@ async function Post({ params }: { params: Promise<{ slug: string }> }) {
     <main className="mx-auto max-w-2xl px-6 py-20">
       <Link href="/" className="font-mono text-xs uppercase tracking-widest text-[var(--muted)] hover:underline">← All posts</Link>
       <p className="mt-10 font-mono text-xs uppercase tracking-wider text-[var(--muted)]">
-        {post.category}
-        {post.readingTime ? ` · ${post.readingTime} min read` : ""}
+        {[post.category?.title, post.readingTime ? `${post.readingTime} min read` : null].filter(Boolean).join(" · ")}
       </p>
       <h1 className="mt-3 text-4xl font-semibold tracking-tight" style={post.accent ? { color: post.accent } : undefined}>{post.title}</h1>
       {post.excerpt && <p className="mt-4 text-lg text-[var(--muted)]">{post.excerpt}</p>}
+      {post.tags?.length ? <ul aria-label="Tags" className="mt-4 flex flex-wrap gap-x-3 text-sm text-[var(--muted)]">
+        {post.tags.map((tag) => <li key={tag.id}>{tag.title}</li>)}
+      </ul> : null}
       {cover && (
         // biome-ignore lint/performance/noImgElement: playground demo
         <img src={cover.url} alt={cover.alt} width={cover.width ?? undefined} height={cover.height ?? undefined} className="mt-10 w-full rounded-lg" />

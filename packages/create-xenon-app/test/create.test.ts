@@ -116,6 +116,7 @@ describe("create-xenon-app", () => {
     expect(readFileSync(join(target, "src/app/page.tsx"), "utf8")).toContain("getXenon(config).find");
     const home = readFileSync(join(target, "src/app/page.tsx"), "utf8");
     expect(home).toContain("<code>src/app/page.tsx</code>");
+    expect(home).toContain("post.category?.title");
     expect(home).toContain("await connection()"); // rendered per request, not frozen at build time
     expect(readFileSync(join(target, "src/lib/site.tsx"), "utf8")).toContain("https://xenon.grenishrai.pro/docs");
   });
@@ -211,6 +212,8 @@ describe("create-xenon-app", () => {
       expect(pkg.dependencies.postgres).toBe("^4.1.1");
       const allContent = res.files.map((f) => readFileSync(join(base, dirName, f), "utf8")).join("\n");
       expect(allContent).toContain(c.expectedAdapter);
+      expect(allContent).toContain('category: relation({ relationTo: "categories"');
+      expect(allContent).toContain('tags: relation({ relationTo: "tags", hasMany: true');
     }
   });
 });

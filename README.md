@@ -48,14 +48,21 @@ Then start the dev server and open `/admin`. Run `npx xenon-cms init --help` for
 
 ## Example
 
-Define a collection and the database and storage it uses:
+Define posts and the categories editors can manage in the admin.
 
 ```ts
 // src/xenon.config.ts
-import { defineCollection, defineConfig, relation, richText, select, text } from "xenon-cms";
+import { defineCollection, defineConfig, relation, richText, text } from "xenon-cms";
 import type { InferCollectionType } from "xenon-cms";
 import { pgliteAdapter } from "xenon-cms/pglite";
 import { LocalStorageAdapter } from "xenon-cms/storage/local";
+
+const categories = defineCollection({
+  slug: "categories",
+  slugFrom: "title",
+  drafts: false,
+  fields: { title: text({ required: true }) },
+});
 
 const posts = defineCollection({
   slug: "posts",
@@ -63,7 +70,7 @@ const posts = defineCollection({
   admin: { useAsTitle: "title" },
   fields: {
     title: text({ required: true, maxLength: 200 }),
-    category: select({ options: ["news", "guide"], required: true }),
+    category: relation({ relationTo: "categories", required: true }),
     body: richText(),
     related: relation({ relationTo: "posts", hasMany: true }),
   },
@@ -72,7 +79,7 @@ const posts = defineCollection({
 export type Post = InferCollectionType<typeof posts>;
 
 export default defineConfig({
-  collections: [posts],
+  collections: [posts, categories],
   db: pgliteAdapter({ dataDir: ".xenon/pgdata" }),
   storage: new LocalStorageAdapter({ directory: ".xenon/uploads" }),
 });
@@ -86,7 +93,7 @@ import config from "@/xenon.config";
 
 const { docs } = await getXenon(config).find({
   collection: "posts",
-  where: { category: { equals: "guide" } },
+  populate: { category: { select: { title: true } } },
   sort: "-createdAt",
   limit: 10,
 });

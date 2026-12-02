@@ -52,35 +52,26 @@ export function Header() {
 export function formatDate(iso: string): string {
   return new Date(iso).toLocaleDateString("en", { year: "numeric", month: "short", day: "numeric" });
 }
-
-export const CATEGORY_LABEL: Record<string, string> = { news: "News", guide: "Guide", release: "Release" };
 `;
 }
 
 export const contentTs = `import { getXenon } from "xenon-cms/next";
 import { countUsers } from "xenon-cms/http";
-import config, { type Post } from "@/xenon.config";
-
-export type Cover = { url: string; alt: string; width: number | null; height: number | null };
-export type PostWithCover = { post: Post; cover: Cover | null };
+import config from "@/xenon.config";
 
 const xenon = () => getXenon(config);
+const listRelations = {
+  cover: { select: { url: true, alt: true, width: true, height: true } },
+  category: { select: { title: true } },
+} as const;
 
-async function coverOf(id: string | null | undefined): Promise<Cover | null> {
-  if (!id) return null;
-  const media = await xenon().findById({ collection: "media", id });
-  return media ? { url: media.url, alt: media.alt, width: media.width ?? null, height: media.height ?? null } : null;
+export async function getPosts() {
+  const { docs } = await xenon().find({ collection: "posts", sort: "-createdAt", limit: 20, populate: listRelations });
+  return docs;
 }
 
-/** Published posts, newest first, with their cover images. */
-export async function getPosts(): Promise<PostWithCover[]> {
-  const { docs } = await xenon().find({ collection: "posts", sort: "-createdAt", limit: 20 });
-  return Promise.all(docs.map(async (post) => ({ post, cover: await coverOf(post.cover) })));
-}
-
-export async function getPost(slug: string): Promise<PostWithCover | null> {
-  const post = await xenon().findBySlug({ collection: "posts", slug });
-  return post ? { post, cover: await coverOf(post.cover) } : null;
+export async function getPost(slug: string) {
+  return xenon().findBySlug({ collection: "posts", slug, populate: { ...listRelations, tags: { select: { title: true } } } });
 }
 
 /** Whether the first admin account exists yet (drives the onboarding checklist). */
@@ -92,7 +83,7 @@ export async function hasAdmin(): Promise<boolean> {
 export const pageTsx = `import Link from "next/link";
 import { connection } from "next/server";
 import { getPosts, hasAdmin } from "@/lib/content";
-import { CATEGORY_LABEL, DOCS_URL, Header, SITE_NAME, formatDate } from "@/lib/site";
+import { DOCS_URL, Header, SITE_NAME, formatDate } from "@/lib/site";
 
 const QUERY = [
   "const { docs } = await getXenon(config).find({",
@@ -116,18 +107,18 @@ export default async function HomePage() {
               <p>Edit this page in <code>app/page.tsx</code>.</p>
             </section>
             <ul className="posts">
-              {posts.map(({ post, cover }) => (
+              {posts.map((post) => (
                 <li key={post.id}>
                   <Link href={"/posts/" + encodeURIComponent(post.slug ?? post.id)} className="post-row">
                     <span className="post-row__meta">
                       <time dateTime={post.createdAt}>{formatDate(post.createdAt)}</time>
-                      <span>{CATEGORY_LABEL[post.category ?? ""] ?? "Post"}</span>
+                      <span>{post.category?.title ?? "Post"}</span>
                     </span>
                     <span className="post-row__text">
                       <span className="post-row__title">{post.title}</span>
                       {post.excerpt ? <span className="post-row__excerpt">{post.excerpt}</span> : null}
                     </span>
-                    {cover ? <img className="post-row__thumb" src={cover.url} alt="" loading="lazy" /> : <span aria-hidden="true" />}
+                    {post.cover ? <img className="post-row__thumb" src={post.cover.url} alt="" loading="lazy" /> : <span aria-hidden="true" />}
                   </Link>
                 </li>
               ))}
@@ -185,14 +176,13 @@ import { notFound } from "next/navigation";
 import { connection } from "next/server";
 import { RichText } from "xenon-cms/react";
 import { getPost } from "@/lib/content";
-import { CATEGORY_LABEL, Header, formatDate } from "@/lib/site";
+import { Header, formatDate } from "@/lib/site";
 
 export default async function PostPage({ params }: { params: Promise<{ slug: string }> }) {
   await connection();
   const { slug } = await params;
-  const found = await getPost(decodeURIComponent(slug));
-  if (!found) notFound();
-  const { post, cover } = found;
+  const post = await getPost(decodeURIComponent(slug));
+  if (!post) notFound();
 
   return (
     <div className="page">
@@ -201,12 +191,13 @@ export default async function PostPage({ params }: { params: Promise<{ slug: str
         <article className="article">
           <Link href="/" className="back">← All posts</Link>
           <p className="article__meta">
-            <span>{CATEGORY_LABEL[post.category ?? ""] ?? "Post"}</span>
+            <span>{post.category?.title ?? "Post"}</span>
             <time dateTime={post.createdAt}>{formatDate(post.createdAt)}</time>
           </p>
           <h1>{post.title}</h1>
+          {post.tags?.length ? <p className="article__meta">{post.tags.map((tag) => tag.title).join(" · ")}</p> : null}
           {post.excerpt ? <p className="article__dek">{post.excerpt}</p> : null}
-          {cover ? <img className="article__cover" src={cover.url} alt={cover.alt} width={cover.width ?? undefined} height={cover.height ?? undefined} /> : null}
+          {post.cover ? <img className="article__cover" src={post.cover.url} alt={post.cover.alt} width={post.cover.width ?? undefined} height={post.cover.height ?? undefined} /> : null}
           <div className="prose"><RichText value={post.body} /></div>
           <footer className="article__foot">
             <Link href={"/admin/collections/posts/" + post.id} className="button button--quiet">Edit this post</Link>

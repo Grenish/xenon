@@ -165,6 +165,12 @@ export interface FieldAdminOptions {
   component?: string;
   /** Opt-in in-editor AI field actions (#28). Requires `config.ai` to be configured. */
   ai?: boolean | readonly AiTask[] | FieldAiOptions;
+  /**
+   * Relation fields: offer "Create …" in the picker, which creates a document in the target collection
+   * from the typed name and selects it. Enabled by default when the target can be created from
+   * its text title field alone. Set `false` to only pick existing documents.
+   */
+  allowCreate?: boolean;
 }
 
 export interface FieldValidateContext {

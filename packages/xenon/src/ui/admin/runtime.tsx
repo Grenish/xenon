@@ -198,6 +198,7 @@ export function useServices(): AdminServices {
     () => ({
       // Autosaves don't refresh server-rendered views (they'd re-render every few seconds while typing).
       save: (input) => run<AdminDoc>({ type: "doc.save", ...input }, { refresh: !input.autosave }),
+      quickCreate: (input) => run<AdminDoc | null>({ type: "doc.save", collection: input.collection, data: input.data, draft: false }),
       unpublish: (input) => run<AdminDoc>({ type: "doc.unpublish", ...input }, { refresh: true }),
       versions: (input) => run<AdminVersionPage>({ type: "doc.versions", ...input }),
       restoreVersion: (input) => run<AdminDoc>({ type: "doc.restoreVersion", ...input }, { refresh: true }),

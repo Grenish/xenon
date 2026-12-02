@@ -22,7 +22,7 @@ export default async function HomePage() {
                 <span className="block text-lg font-medium group-hover:underline group-hover:underline-offset-4">{post.title}</span>
                 {post.excerpt && <span className="mt-1 block text-[var(--muted)]">{post.excerpt}</span>}
               </span>
-              <span className="shrink-0 font-mono text-xs uppercase tracking-wider text-[var(--muted)]">{post.category}</span>
+              <span className="shrink-0 font-mono text-xs uppercase tracking-wider text-[var(--muted)]">{post.category?.title}</span>
             </Link>
           </li>
         ))}
