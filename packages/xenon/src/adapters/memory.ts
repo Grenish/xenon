@@ -95,7 +95,7 @@ export function memoryAdapter(): DatabaseAdapter {
         if (row.collection !== collection || !inTrashScope(row, trash)) return false;
         // Published reads skip drafts and documents whose scheduled unpublish has passed.
         if (source !== "draft" && (row.status !== "published" || expired(row, now))) return false;
-        if (!matches(row, where, source)) return false;
+        if (!matches(row, where, source, args.localization)) return false;
         if (!query) return true;
         const entry = searchIndex.get(row.id);
         const text = source === "draft" ? (entry?.draft ?? entry?.live ?? "") : (entry?.live ?? "");
@@ -116,8 +116,8 @@ export function memoryAdapter(): DatabaseAdapter {
         const descending = effectiveSort.startsWith("-");
         const key = descending ? effectiveSort.slice(1) : effectiveSort;
         rows.sort((left, right) => {
-          const a = valueFor(left, key, source);
-          const b = valueFor(right, key, source);
+          const a = valueFor(left, key, source, args.localization);
+          const b = valueFor(right, key, source, args.localization);
           if (a == null && b != null) return 1;
           if (a != null && b == null) return -1;
           const comparison = compareValues(a, b) ?? 0;
@@ -131,11 +131,15 @@ export function memoryAdapter(): DatabaseAdapter {
       return record?.collection === collection ? structuredClone(record) : null;
     },
     async create(input) {
+      const id = input.id?.trim() ? input.id.trim() : crypto.randomUUID();
+      if (records.has(id)) {
+        throw new Error(`[xenon] Document ID "${id}" already exists.`);
+      }
       assertUnique(input);
       const timestamp = new Date();
       const { publishAt, unpublishAt, deletedAt } = input;
       const record: DocumentRecord = {
-        id: crypto.randomUUID(),
+        id,
         collection: input.collection,
         slug: input.slug,
         status: input.status,
@@ -227,6 +231,12 @@ export function memoryAdapter(): DatabaseAdapter {
       const doomed = rows.slice(keep);
       for (const v of doomed) versions.delete(v.id);
       return doomed.length;
+    },
+    async updateVersionData(collection, id, data) {
+      const existing = versions.get(id);
+      if (!existing || existing.collection !== collection) return false;
+      existing.data = structuredClone(data);
+      return true;
     },
     async findDue({ now, limit }) {
       const at = now.getTime();

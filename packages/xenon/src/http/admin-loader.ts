@@ -1,9 +1,13 @@
+import { localesOf } from "../core/localization";
+import type { ClientLocalization } from "../ui/shared/client-config";
 import type { Where } from "../adapters/types";
 import { resolveSecret } from "../auth";
+import { AI_TASKS } from "../core/ai";
 import { isXenonError } from "../core/errors";
 import { type AnyGlobal, getGlobal } from "../core/global";
 import {
   type AccessFn,
+  type AiTask,
   type AnyCollection,
   type FieldsMap,
   SYSTEM_KEYS,
@@ -26,7 +30,7 @@ import { type AccessOp, evaluateAccess } from "../server/access";
 import { deniedFields, deniedPaths, hasFieldAccess } from "../server/field-access";
 import { signPresenceToken } from "../server/presence";
 import type { ApiKeyInfo, XenonInstance } from "../server/types";
-import { type ClientCollection, type ClientGlobal, toClientCollection, toClientGlobal } from "../ui/shared/client-config";
+import { type AdminBranding, type ClientCollection, type ClientGlobal, toAdminBranding, toClientCollection, toClientGlobal } from "../ui/shared/client-config";
 import { type ListFilter, listFiltersToWhere, parseListFilters } from "../ui/shared/list-filters";
 import {
   type AccountSession,
@@ -63,6 +67,8 @@ const SYSTEM_SORT_KEYS = new Set<string>(SYSTEM_KEYS);
 const UPLOAD_SORT_KEYS = new Set<string>(UPLOAD_KEYS);
 
 export interface AdminShellPayload {
+  localization?: ClientLocalization;
+  translations?: Record<string, Record<string, string>>;
   theme: AdminTheme;
   basePath: string;
   apiPath: string;
@@ -78,6 +84,10 @@ export interface AdminShellPayload {
   apiKeys?: boolean;
   /** Auth features (#22): email (invites), two-factor and its reminder cadence. */
   auth?: { email: boolean; twoFactor: boolean; remindEveryDays: number | false };
+  /** White-label branding from `config.admin` (#27); `null` = Xenon's own. */
+  branding?: AdminBranding | null;
+  /** Enabled AI field action tasks (#28) when `config.ai` is configured; omitted otherwise. */
+  ai?: { tasks: AiTask[] } | null;
 }
 
 /** Field-level access for the current user on one document, as schema paths (`seo.title`, `items.caption`). */
@@ -116,6 +126,8 @@ export type AdminRouteData =
       totalPages: number;
       /** `status`: `all`, `published`, `draft` or `trash`; `filter`: the applied list filters (#18). */
       query: { q: string; status: string; sort: string; filter: ListFilter[] };
+      /** `false` when the user may not create documents here (the "New" button is hidden). */
+      canCreate?: boolean;
       shell: AdminShellPayload;
     }
   | {
@@ -318,8 +330,13 @@ export async function loadAdminData(options: LoadAdminDataOptions): Promise<Admi
   const base = config.admin.path;
   const theme = options.theme ?? parseThemeCookie(headers.get("cookie"));
   const scheduling = typeof config.db?.findDue === "function";
-  const allCollections = config.collections.map((c) => toClientCollection(c, { scheduling }));
-  const allGlobals = (config.globals ?? []).map(toClientGlobal);
+  const loc = localesOf(config.localization);
+  const languageOptions = {
+    ...(loc ? { localization: { defaultLocale: loc.defaultLocale, locales: loc.locales } } : {}),
+    ...(config.admin.translations ? { translations: config.admin.translations } : {}),
+  };
+  const allCollections = config.collections.map(c => toClientCollection(c, { scheduling, defaultLocale: loc?.defaultLocale }));
+  const allGlobals = (config.globals ?? []).map(g => toClientGlobal(g, { defaultLocale: loc?.defaultLocale }));
   const [section, slug, id, ...rest] = segments;
 
   const user = await xenon.getUser(headers);
@@ -343,6 +360,7 @@ export async function loadAdminData(options: LoadAdminDataOptions): Promise<Admi
       ...(token !== undefined ? { token, account: owner ? { email: owner.email, name: owner.name } : null } : {}),
       ...(error ? { error } : {}),
       shell: {
+        ...languageOptions,
         theme,
         basePath: base,
         apiPath: options.apiPath ?? config.api.path,
@@ -351,6 +369,7 @@ export async function loadAdminData(options: LoadAdminDataOptions): Promise<Admi
         user: null,
         presenceToken: null,
         presignedUploads: false,
+        branding: toAdminBranding(config.admin),
       },
     };
   }
@@ -378,6 +397,7 @@ export async function loadAdminData(options: LoadAdminDataOptions): Promise<Admi
     ? null
     : await signPresenceToken(resolveSecret(config), { id: user.id, name: user.name ?? null, email: user.email });
   const shell: AdminShellPayload = {
+    ...languageOptions,
     theme,
     basePath: base,
     apiPath: options.apiPath ?? config.api.path,
@@ -389,6 +409,8 @@ export async function loadAdminData(options: LoadAdminDataOptions): Promise<Admi
     roles: roleOptions(config),
     apiKeys: xenon.supportsApiKeys,
     auth: { email: adminAuthOptions(config).passwordReset, twoFactor: twoFactorSettings(config).enabled, remindEveryDays: twoFactorSettings(config).remindEveryDays },
+    branding: toAdminBranding(config.admin),
+    ...(config.ai?.generate ? { ai: { tasks: [...(config.ai.tasks ?? AI_TASKS)] } } : {}),
   };
 
   // ------------------------------------------------------------------ dashboard
@@ -469,6 +491,7 @@ export async function loadAdminData(options: LoadAdminDataOptions): Promise<Admi
         page: res.page,
         totalPages: res.totalPages,
         query: { q, status: trash ? "trash" : (status ?? "all"), sort: q && !rawSort ? "" : sort, filter },
+        canCreate: await allows("collections", collection.slug, collection.access?.create, "create", user),
         shell,
       };
     } catch (err) {

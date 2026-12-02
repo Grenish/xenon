@@ -1,15 +1,17 @@
+import { XenonConfigError } from "./errors";
+import { validateLocalization } from "./localization";
 import type { AnyGlobal } from "./global";
 import { validateGlobalsConfig } from "./global";
 import type { AnyBlock, AnyCollection, Field, XenonAuthConfig, XenonConfig, XenonConfigInput } from "./types";
 import { SYSTEM_KEYS, UPLOAD_KEYS } from "./types";
+import { AI_TASKS, AI_TEXT_FIELD_TYPES, isAiTask } from "./ai";
 import { MIN_AUTOSAVE_INTERVAL } from "./collection";
+import { applyPlugins, type PluginCollections, type PluginGlobals, type XenonPlugin } from "./plugins";
 import { CONDITION_OPERATORS } from "./condition";
 import { COLLECTION_HOOK_NAMES, FIELD_HOOK_NAMES } from "./hooks";
 import { isJsonValue, selectOptionValues, validateFieldValue } from "./validation";
 
-export class XenonConfigError extends Error {
-  override name = "XenonConfigError";
-}
+export { XenonConfigError } from "./errors";
 
 const SLUG_RE = /^[a-z][a-z0-9-]*$/;
 const RESERVED_KEYS = new Set<string>(SYSTEM_KEYS);
@@ -139,6 +141,11 @@ function validateFields(
     }
 
     if (field.admin?.condition !== undefined) validateCondition(slug, at, key, field.admin.condition, fields);
+    const component = field.admin?.component;
+    if (component !== undefined && (typeof component !== "string" || !/^[\w:./-]{1,100}$/.test(component))) {
+      fail(slug, at, `admin.component must be a component key such as "color-picker" (letters, digits, "-", "_", ":", "." or "/").`);
+    }
+    if (field.admin?.ai !== undefined) validateFieldAi(slug, at, field);
     validateHooks(slug, at, (field as { hooks?: unknown }).hooks, FIELD_HOOK_NAMES);
 
     switch (field.type) {
@@ -306,10 +313,15 @@ function validateVersioning(c: AnyCollection): void {
  */
 export function defineConfig<
   const Cs extends readonly AnyCollection[],
+  // No default: with one, TypeScript stops inferring plugin tuples built from generic calls.
+  // biome-ignore lint/suspicious/noExplicitAny: any plugin, whatever it adds.
+  const Ps extends readonly XenonPlugin<any>[],
   const Gs extends readonly AnyGlobal[] = readonly [],
 >(
-  config: XenonConfigInput<Cs, Gs>,
-): XenonConfig<Cs, Gs> {
+  input: Omit<XenonConfigInput<Cs, Gs>, "plugins"> & { plugins?: Ps },
+): XenonConfig<PluginCollections<Cs, Ps>, PluginGlobals<Gs, Ps>> {
+  // Plugins first, so what they add is validated like everything else.
+  const config = applyPlugins(input as XenonConfigInput, (message) => new XenonConfigError(message)) as XenonConfigInput<Cs, Gs>;
   const bySlug = new Map<string, AnyCollection>();
   for (const c of config.collections) {
     if (typeof c.slug !== "string" || !SLUG_RE.test(c.slug)) {
@@ -327,7 +339,10 @@ export function defineConfig<
   }
   for (const c of config.collections) validateCollection(c, bySlug);
   validateGlobalsConfig(config.globals, bySlug, validateFields, (msg) => new XenonConfigError(msg));
+  validateLocalization(config);
   validateRoles(config.auth?.roles);
+  validateAiConfig(config.ai);
+  validateOpenApiConfig(config.openapi);
   const mcpPath = config.mcp?.path;
   if (mcpPath && bySlug.has(mcpPath)) {
     throw new XenonConfigError(
@@ -335,12 +350,102 @@ export function defineConfig<
     );
   }
 
+  validateAdminOptions(config.admin);
+
   return {
     ...config,
     globals: (config.globals ?? []) as Gs,
-    admin: { path: normalizePath(config.admin?.path ?? "/admin") },
+    admin: { ...config.admin, path: normalizePath(config.admin?.path ?? "/admin") },
     api: { path: normalizePath(config.api?.path ?? "/api/xenon") },
+  } as unknown as XenonConfig<PluginCollections<Cs, Ps>, PluginGlobals<Gs, Ps>>;
+}
+
+/** Branding options (#27): strings that end up in the admin's HTML. */
+function validateAdminOptions(admin: XenonConfigInput["admin"]): void {
+  if (admin === undefined) return;
+  const fail = (message: string) => {
+    throw new XenonConfigError(`[xenon] Invalid admin config: ${message}`);
   };
+  const isText = (v: unknown) => typeof v === "string" && v.trim().length > 0;
+  if (admin.title !== undefined && (!isText(admin.title) || admin.title.length > 60)) fail("admin.title must be a non-empty string of at most 60 characters.");
+  if (admin.icon !== undefined && !isText(admin.icon)) fail("admin.icon must be an image URL.");
+  const logo = admin.logo;
+  if (logo !== undefined) {
+    const ok = isText(logo) || (typeof logo === "object" && logo !== null && isText(logo.light) && (logo.dark === undefined || isText(logo.dark)));
+    if (!ok) fail("admin.logo must be an image URL or { light, dark? } image URLs.");
+  }
+}
+
+function validateFieldAi(slug: string, at: string, field: Field): void {
+  const ai = field.admin?.ai;
+  if (ai === undefined || ai === false) return;
+  if (!AI_TEXT_FIELD_TYPES.has(field.type)) {
+    fail(slug, at, `admin.ai is only supported on text, textarea, and richText fields.`);
+  }
+  if (ai === true) return;
+  if (Array.isArray(ai)) {
+    if (ai.length === 0) fail(slug, at, `admin.ai task list cannot be empty.`);
+    for (const task of ai) {
+      if (!isAiTask(task)) fail(slug, at, `unknown AI task "${String(task)}" (use ${AI_TASKS.join(", ")}).`);
+    }
+    return;
+  }
+  if (typeof ai !== "object" || ai === null) {
+    fail(slug, at, `admin.ai must be a boolean, task array, or { tasks?, sourceField? }.`);
+  }
+  const obj = ai as Record<string, unknown>;
+  for (const k of Object.keys(obj)) {
+    if (k !== "tasks" && k !== "sourceField") fail(slug, at, `unknown admin.ai option "${k}".`);
+  }
+  if (obj.tasks !== undefined) {
+    if (!Array.isArray(obj.tasks) || obj.tasks.length === 0) {
+      fail(slug, at, `admin.ai.tasks must be a non-empty array of AI tasks.`);
+    }
+    for (const task of obj.tasks) {
+      if (!isAiTask(task)) fail(slug, at, `unknown AI task "${String(task)}" (use ${AI_TASKS.join(", ")}).`);
+    }
+  }
+  if (obj.sourceField !== undefined && (typeof obj.sourceField !== "string" || !obj.sourceField.trim())) {
+    fail(slug, at, `admin.ai.sourceField must be a non-empty string.`);
+  }
+}
+
+function validateAiConfig(ai: unknown): void {
+  if (ai === undefined) return;
+  if (typeof ai !== "object" || ai === null || Array.isArray(ai)) {
+    throw new XenonConfigError("[xenon] `ai` must be an object with a `generate` function.");
+  }
+  const obj = ai as Record<string, unknown>;
+  if (typeof obj.generate !== "function") {
+    throw new XenonConfigError("[xenon] `ai.generate` must be a function.");
+  }
+  if (obj.tasks !== undefined) {
+    if (!Array.isArray(obj.tasks) || obj.tasks.length === 0) {
+      throw new XenonConfigError("[xenon] `ai.tasks` must be a non-empty array of AI tasks.");
+    }
+    for (const task of obj.tasks) {
+      if (!isAiTask(task)) {
+        throw new XenonConfigError(`[xenon] Unknown AI task "${String(task)}" in \`ai.tasks\` (use ${AI_TASKS.join(", ")}).`);
+      }
+    }
+  }
+  if (obj.access !== undefined && typeof obj.access !== "function") {
+    throw new XenonConfigError("[xenon] `ai.access` must be a function.");
+  }
+}
+
+function validateOpenApiConfig(openapi: unknown): void {
+  if (openapi === undefined || openapi === false) return;
+  if (typeof openapi !== "object" || openapi === null || Array.isArray(openapi)) {
+    throw new XenonConfigError("[xenon] `openapi` must be `false` or an options object.");
+  }
+  const obj = openapi as Record<string, unknown>;
+  if (obj.public !== undefined && typeof obj.public !== "boolean") {
+    throw new XenonConfigError("[xenon] `openapi.public` must be a boolean.");
+  }
+  if (obj.servers !== undefined && !Array.isArray(obj.servers)) {
+    throw new XenonConfigError("[xenon] `openapi.servers` must be an array of { url, description? } objects.");
+  }
 }
 
 const ROLE_RE = /^[a-z][a-z0-9_-]{0,63}$/;

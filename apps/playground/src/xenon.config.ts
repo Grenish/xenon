@@ -19,10 +19,11 @@ import {
   textarea,
   url,
 } from "xenon-cms";
-import type { InferCollectionType } from "xenon-cms";
+import type { CollectionBySlug, InferCollectionType } from "xenon-cms";
 import { pgliteAdapter } from "xenon-cms/pglite";
 import { postgresAdapter } from "xenon-cms/postgres";
 import { LocalStorageAdapter } from "xenon-cms/storage/local";
+import { redirects, search, seo } from "xenon-cms/plugins";
 
 const mediaCollection = defineCollection({
   slug: "media",
@@ -51,6 +52,24 @@ const cta = defineBlock({
   fields: { label: text({ required: true }), href: url({ required: true }) },
 });
 
+/** Editors manage categories and tags in the admin; posts link to them (and can create new ones inline). */
+const categories = defineCollection({
+  slug: "categories",
+  labels: { singular: "Category", plural: "Categories" },
+  slugFrom: "title",
+  drafts: false,
+  admin: { useAsTitle: "title", group: "Taxonomy" },
+  fields: { title: text({ required: true, maxLength: 80, localized: true }), description: textarea({ localized: true }) },
+});
+
+const tags = defineCollection({
+  slug: "tags",
+  slugFrom: "title",
+  drafts: false,
+  admin: { useAsTitle: "title", group: "Taxonomy" },
+  fields: { title: text({ required: true, maxLength: 60 }) },
+});
+
 const posts = defineCollection({
   slug: "posts",
   slugFrom: "title",
@@ -60,19 +79,20 @@ const posts = defineCollection({
   url: (doc) => `/posts/${doc.slug}`,
   admin: { useAsTitle: "title", autosave: true },
   fields: {
-    title: text({ required: true, maxLength: 200 }),
-    excerpt: textarea(),
-    category: select({ options: ["news", "guide", "release"], required: true }),
-    tags: select({ options: ["typescript", "nextjs", "cms"], hasMany: true }),
+    title: text({ localized: true, required: true, maxLength: 200 }),
+    excerpt: textarea({ localized: true }),
+    category: relation({ relationTo: "categories", required: true, admin: { position: "sidebar" } }),
+    tags: relation({ relationTo: "tags", hasMany: true, admin: { position: "sidebar" } }),
     featured: boolean({ defaultValue: false }),
     readingTime: number({ integer: true, min: 0 }),
-    body: richText({ blocks: [callout, cta] }),
+    // A custom admin input (#27): registered as "color-picker" in app/admin/[[...segments]]/page.tsx.
+    accent: text({ pattern: /^#[0-9a-f]{6}$/i, admin: { component: "color-picker", position: "sidebar", description: "Accent color for this post's page." } }),
+    body: richText({ localized: true, blocks: [callout, cta] }),
     cover: media({ relationTo: "media" }),
     related: relation({ relationTo: "posts", hasMany: true }),
   },
 });
 
-export type Post = InferCollectionType<typeof posts>;
 
 const hero = defineBlock({
   slug: "hero",
@@ -135,8 +155,20 @@ export type Page = InferCollectionType<typeof pages>;
 
 export type Media = InferCollectionType<typeof mediaCollection>;
 
-export default defineConfig({
-  collections: [posts, pages, mediaCollection],
+const config = defineConfig({
+  collections: [posts, pages, mediaCollection, categories, tags],
+  localization: {
+    defaultLocale: "en",
+    locales: [{ code: "en", label: "English" }, { code: "fr", label: "Français" }],
+  },
+  // White-label branding (#27): the admin shows this name and logo instead of Xenon's.
+  admin: { title: "Playground", logo: "/icon.svg" },
+  // Config-transform plugins (#27): an SEO group on posts, a redirects table, and site-wide search.
+  plugins: [
+    seo({ collections: ["posts"], uploads: "media" }),
+    redirects({ collections: ["posts"] }),
+    search({ collections: { posts: {}, pages: {} } }),
+  ],
   // DATABASE_URL → real Postgres; otherwise an embedded PGlite database in .xenon/ (zero setup).
   db: process.env.DATABASE_URL
     ? postgresAdapter({ connectionString: process.env.DATABASE_URL })
@@ -146,3 +178,8 @@ export default defineConfig({
     apiKeys: process.env.XENON_API_KEY ? [{ key: process.env.XENON_API_KEY, role: "editor", name: "playground" }] : [],
   },
 });
+
+export default config;
+
+/** A post as the Local API returns it, including the `seo` group the plugin adds. */
+export type Post = InferCollectionType<CollectionBySlug<typeof config, "posts">>;

@@ -1,4 +1,5 @@
 import { isXenonError, XenonError } from "../core/errors";
+import { localesOf } from "../core/localization";
 import { getGlobal } from "../core/global";
 import { isKnownRole } from "../core/roles";
 import {
@@ -10,9 +11,11 @@ import {
   resetTwoFactor,
   startProviderSignIn,
 } from "./auth-flows";
-import type { AnyCollection, ApiKeyScopes, AuditAction, WebhookDeliveryStatus, WebhookEvent, XenonConfig, XenonRole, XenonUser } from "../core/types";
+import type { AiTask, AnyCollection, ApiKeyScopes, AuditAction, WebhookDeliveryStatus, WebhookEvent, XenonConfig, XenonRole, XenonUser } from "../core/types";
 import { type DocumentRecord, SlugConflictError, type Where } from "../adapters/types";
 import { resolveSecret, toRole } from "../auth";
+import { runAiFieldAction } from "../server/ai";
+import { evaluateAccess, matchesCreateFilter } from "../server/access";
 import { CALL_SOURCE } from "../server/events";
 import { findGlobalRecord } from "../server/globals";
 import { signPresenceToken } from "../server/presence";
@@ -53,6 +56,7 @@ export type AdminActionInput =
   | { type: "doc.schedule"; collection: string; id: string; publishAt?: string | null; unpublishAt?: string | null }
   | { type: "doc.remove"; collection: string; id: string }
   | { type: "doc.references"; collection: string; id: string; limit?: number }
+  | { type: "ai.generate"; kind: "collection" | "global"; collection: string; documentId?: string; field: string; task: AiTask; document?: Record<string, unknown>; input?: string; locale?: string }
   | { type: "doc.duplicate"; collection: string; id: string }
   | { type: "doc.bulk"; collection: string; ids: string[]; action: BulkAction }
   | ({ type: "doc.search" } & SearchInput)
@@ -170,6 +174,23 @@ export function titleFieldKey(collection: AnyCollection): string | undefined {
   return collection.admin?.useAsTitle ?? Object.entries(collection.fields).find(([, f]) => f.type === "text")?.[0];
 }
 
+/** A picker can suggest creation only for a title the current user can write. The save rechecks access. */
+async function canCreateFromPicker(config: XenonConfig, collection: AnyCollection, user: XenonUser, data: Record<string, unknown>): Promise<boolean> {
+  const key = titleFieldKey(collection);
+  const field = key && collection.fields[key];
+  if (!field || field.type !== "text" || collection.upload) return false;
+  const args = { user, data };
+  try {
+    const access = await evaluateAccess("collections", collection.slug, collection.access?.create, "create", args, false);
+    if (access !== true && !matchesCreateFilter(collection, access, data, localesOf(config.localization), { locale: "all" })) return false;
+    if (field.access?.read && !await field.access.read({ user, doc: data })) return false;
+    return !field.access?.create || await field.access.create(args);
+  } catch (error) {
+    if (isXenonError(error) && (error.code === "FORBIDDEN" || error.code === "UNAUTHORIZED")) return false;
+    throw error;
+  }
+}
+
 export function summaryTitle(collection: AnyCollection, data: Record<string, unknown>): string {
   return documentSummaryTitle(data, titleFieldKey(collection));
 }
@@ -237,15 +258,19 @@ function publicUrl(collection: AnyCollection, doc: Record<string, unknown>): str
   }
 }
 
+function editorLocales(config: XenonConfig) {
+  return config.localization ? { locale: "all", fallbackLocale: false } as const : {};
+}
+
 export async function loadAdminDoc(xenon: XenonInstance, config: XenonConfig, collection: string, id: string, user: XenonUser) {
-  const doc = await xenon.findById({ collection, id, draft: true, user, overrideAccess: false });
+  const doc = await xenon.findById({ ...editorLocales(config), collection, id, draft: true, user, overrideAccess: false });
   if (!doc) return null;
   const record = (await config.db?.findById(collection, id)) ?? null;
   return toAdminDoc(doc as Record<string, unknown>, record);
 }
 
 export async function loadAdminGlobal(xenon: XenonInstance, config: XenonConfig, slug: string, user: XenonUser) {
-  const doc = await xenon.getGlobal({ slug, draft: true, user, overrideAccess: false });
+  const doc = await xenon.getGlobal({ ...editorLocales(config), slug, draft: true, user, overrideAccess: false });
   if (!doc) return null;
   const record = config.db ? await findGlobalRecord(config.db, slug) : null;
   return toAdminDoc(doc as Record<string, unknown>, record);
@@ -544,12 +569,12 @@ export async function dispatchAdminActionWithHeaders(
         collectionOf(input.collection);
         const doc = input.id
           ? await xenon.update({
-              ...ctx, collection: input.collection, id: input.id, data: input.data as never, draft: input.draft,
+              ...ctx, ...editorLocales(config), collection: input.collection, id: input.id, data: input.data as never, draft: input.draft,
               expectedUpdatedAt: typeof input.expectedUpdatedAt === "string" ? input.expectedUpdatedAt : undefined,
               autosave: input.autosave === true,
               ...slugInput(input.slug),
             })
-          : await xenon.create({ ...ctx, collection: input.collection, data: input.data as never, draft: input.draft, ...slugInput(input.slug) });
+          : await xenon.create({ ...ctx, ...editorLocales(config), collection: input.collection, data: input.data as never, draft: input.draft, ...slugInput(input.slug) });
         const id = (doc as { id: string }).id;
         return { result: ok(await loadAdminDoc(xenon, config, input.collection, id, user)), headers: responseHeaders };
       }
@@ -586,7 +611,7 @@ export async function dispatchAdminActionWithHeaders(
       case "doc.versions": {
         collectionOf(input.collection);
         const page = typeof input.page === "number" && Number.isInteger(input.page) && input.page > 0 ? input.page : 1;
-        const result = await xenon.findVersions({ ...ctx, collection: input.collection, id: input.id, page, limit: 20 });
+        const result = await xenon.findVersions({ ...ctx, ...editorLocales(config), collection: input.collection, id: input.id, page, limit: 20 });
         const data: AdminVersionPage = {
           docs: result.docs.map((v) => {
             const { id: _id, slug: _slug, status: _status, createdAt: _createdAt, updatedAt: _updatedAt, ...fields } = v.doc as Record<string, unknown>;
@@ -672,6 +697,11 @@ export async function dispatchAdminActionWithHeaders(
         return { result: ok(refs), headers: responseHeaders };
       }
 
+      case "ai.generate": {
+        const res = await runAiFieldAction(config, xenon, input, user);
+        return { result: ok(res), headers: responseHeaders };
+      }
+
       case "global.get": {
         if (!getGlobal(config, input.slug)) throw new XenonError("NOT_FOUND", `Unknown global "${input.slug}".`);
         return { result: ok(await loadAdminGlobal(xenon, config, input.slug, user)), headers: responseHeaders };
@@ -680,7 +710,7 @@ export async function dispatchAdminActionWithHeaders(
       case "global.save": {
         if (!getGlobal(config, input.slug)) throw new XenonError("NOT_FOUND", `Unknown global "${input.slug}".`);
         await xenon.updateGlobal({
-          ...ctx,
+          ...ctx, ...editorLocales(config),
           slug: input.slug,
           data: input.data as never,
           draft: input.draft,
@@ -722,6 +752,7 @@ export async function dispatchAdminActionWithHeaders(
         return {
           result: ok<SearchResult>({
             docs: res.docs.map((d) => toSummary(collection, d as Record<string, unknown>)),
+            ...(input.createData ? { canCreate: await canCreateFromPicker(config, collection, user, input.createData) } : {}),
             totalDocs: res.totalDocs,
             page: res.page,
             hasNextPage: res.hasNextPage,

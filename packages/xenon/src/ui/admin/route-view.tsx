@@ -1,4 +1,5 @@
 "use client";
+import { useTranslation } from "./language";
 import { type ReactNode, useMemo } from "react";
 import type { AdminRouteData } from "../../http/admin-loader";
 import { DocumentEditor } from "../form/document-editor";
@@ -19,13 +20,14 @@ type WithoutShell<T> = T extends unknown ? Omit<T, "shell"> : never;
 export type AdminViewData = WithoutShell<ViewPayload> & { shell?: unknown };
 
 function Notice({ title, body }: { title: string; body: string }): ReactNode {
+  const tr = useTranslation();
   const { basePath: base } = useAdminRuntime();
   return (
     <section className="xe:flex xe:flex-col xe:items-start xe:gap-2 xe:rounded-lg xe:border xe:border-border xe:bg-card xe:p-6">
       <h1 className="xe:text-[15px] xe:font-semibold">{title}</h1>
       <p className="xe:text-sm xe:text-muted-foreground">{body}</p>
       <AdminLink href={adminRoutes.dashboard(base)} className="xe:mt-2 xe:text-sm xe:font-medium xe:underline xe:underline-offset-4">
-        Back to overview
+        {tr("routeView.backToOverview")}
       </AdminLink>
     </section>
   );
@@ -52,12 +54,13 @@ function GlobalView({ global, doc, access }: { global: ClientGlobal; doc: Parame
  * Must be rendered inside `<AdminRoot>`. Shared by the Next.js `AdminPage`, the mounted SPA and React hosts.
  */
 export function AdminRouteView({ data }: { data: AdminViewData }): ReactNode {
+  const tr = useTranslation();
   switch (data.kind) {
     case "not-found":
       return (
         <Notice
-          title="Page not found"
-          body="This page doesn’t exist, or it was moved or deleted."
+          title={tr("routeView.pageNotFound")}
+          body={tr("routeView.thisPageDoesnTExistOrItWasMovedOrDeleted")}
         />
       );
     case "auth":
@@ -65,8 +68,8 @@ export function AdminRouteView({ data }: { data: AdminViewData }): ReactNode {
     case "access-denied":
       return (
         <Notice
-          title={`You don’t have access to ${data.label}`}
-          body="Ask an admin if you need permission to view this collection."
+          title={tr("routeView.youDonTHaveAccessTo", { label: data.label })}
+          body={tr("routeView.askAnAdminIfYouNeedPermissionToViewThisCollection")}
         />
       );
     case "dashboard":
@@ -81,6 +84,7 @@ export function AdminRouteView({ data }: { data: AdminViewData }): ReactNode {
           page={data.page}
           totalPages={data.totalPages}
           query={data.query}
+          canCreate={data.canCreate !== false}
         />
       );
     case "document-new":

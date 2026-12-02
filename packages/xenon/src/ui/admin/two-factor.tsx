@@ -1,4 +1,5 @@
 "use client";
+import { useTranslation } from "./language";
 import { RiCheckLine, RiDownloadLine, RiFileCopyLine, RiShieldCheckLine } from "@remixicon/react";
 import { type FormEvent, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
@@ -27,6 +28,7 @@ function manualKey(totpURI: string): string {
 }
 
 function BackupCodes({ codes }: { codes: string[] }) {
+  const tr = useTranslation();
   const [copied, setCopied] = useState(false);
   const text = codes.join("\n");
   return (
@@ -44,12 +46,12 @@ function BackupCodes({ codes }: { codes: string[] }) {
               await navigator.clipboard.writeText(text);
               setCopied(true);
             } catch {
-              toast.error("Couldn't copy. Select the codes and copy them by hand.");
+              toast.error(tr("twoFactor.couldnTCopySelectTheCodesAndCopyThemByHand"));
             }
           }}
         >
           {copied ? <RiCheckLine data-icon="inline-start" /> : <RiFileCopyLine data-icon="inline-start" />}
-          {copied ? "Copied" : "Copy"}
+          {copied ? tr("common.copied") : tr("common.copy")}
         </Button>
         <Button
           type="button"
@@ -65,7 +67,7 @@ function BackupCodes({ codes }: { codes: string[] }) {
           }}
         >
           <RiDownloadLine data-icon="inline-start" />
-          Download
+          {tr("twoFactor.download")}
         </Button>
       </div>
     </div>
@@ -74,6 +76,7 @@ function BackupCodes({ codes }: { codes: string[] }) {
 
 /** Profile & security → two-factor authentication: set up, new backup codes, turn off. */
 export function TwoFactorSection({ section }: { section: (props: { title: string; description: ReactNode; children: ReactNode; footer?: ReactNode }) => ReactNode }) {
+  const tr = useTranslation();
   const { user } = useAdmin();
   const { run } = useAdminRuntime();
   const router = useAdminRouter();
@@ -117,7 +120,7 @@ export function TwoFactorSection({ section }: { section: (props: { title: string
       setPending(false);
       if (!res.ok) return void setError(res.error.message);
       setStep(null);
-      toast.success("Two-factor authentication is off.");
+      toast.success(tr("twoFactor.twoFactorAuthenticationIsOff"));
     }
   }
 
@@ -129,37 +132,37 @@ export function TwoFactorSection({ section }: { section: (props: { title: string
     setError(null);
     const res = await run({ type: "account.twoFactor.confirm", code });
     setPending(false);
-    if (!res.ok) return void setError("That code didn't work. Check the time on your phone and try the newest code.");
+    if (!res.ok) return void setError(tr("twoFactor.thatCodeDidnTWorkCheckTheTimeOnYourPhoneAnd"));
     setStep({ kind: "codes", backupCodes: step.backupCodes, fresh: true });
   }
 
   const intentCopy = step?.kind === "password"
     ? step.intent === "enable"
-      ? { title: "Set up two-factor authentication", body: "Confirm your password to continue.", action: "Continue" }
+      ? { title: tr("twoFactor.setUpTwoFactorAuthentication"), body: "Confirm your password to continue.", action: "Continue" }
       : step.intent === "codes"
-        ? { title: "New backup codes", body: "Confirm your password. Your old backup codes stop working.", action: "Create new codes" }
-        : { title: "Turn off two-factor authentication?", body: "Confirm your password. Signing in will only need your password again.", action: "Turn off" }
+        ? { title: tr("twoFactor.newBackupCodes"), body: "Confirm your password. Your old backup codes stop working.", action: "Create new codes" }
+        : { title: tr("twoFactor.turnOffTwoFactorAuthentication"), body: "Confirm your password. Signing in will only need your password again.", action: "Turn off" }
     : null;
 
   return (
     <>
       {section({
-        title: "Two-factor authentication",
-        description: "A code from an authenticator app (1Password, Google Authenticator, Authy…) when you sign in with your password.",
+        title: tr("common.twoFactorAuthentication"),
+        description: tr("twoFactor.aCodeFromAnAuthenticatorApp1passwordGoogleAuthenticatorAuthyWhen"),
         children: (
           <div className="xe:flex xe:items-center xe:gap-3">
             <RiShieldCheckLine className={enabled ? "xe:size-5 xe:text-success" : "xe:size-5 xe:text-muted-foreground"} aria-hidden />
-            <p className="xe:flex-1 xe:text-sm">{enabled ? "On. You'll be asked for a code when you sign in with your password." : "Off. Your account is protected by your password only."}</p>
-            <Badge variant={enabled ? "secondary" : "outline"}>{enabled ? "On" : "Off"}</Badge>
+            <p className="xe:flex-1 xe:text-sm">{enabled ? tr("twoFactor.onYouLlBeAskedForACodeWhenYouSignIn") : tr("twoFactor.offYourAccountIsProtectedByYourPasswordOnly")}</p>
+            <Badge variant={enabled ? "secondary" : "outline"}>{enabled ? tr("twoFactor.on") : tr("twoFactor.off")}</Badge>
           </div>
         ),
         footer: enabled ? (
           <>
-            <Button type="button" variant="outline" onClick={() => open("codes")}>New backup codes</Button>
-            <Button type="button" variant="outline" onClick={() => open("disable")}>Turn off</Button>
+            <Button type="button" variant="outline" onClick={() => open("codes")}>{tr("twoFactor.newBackupCodes")}</Button>
+            <Button type="button" variant="outline" onClick={() => open("disable")}>{tr("twoFactor.turnOff")}</Button>
           </>
         ) : (
-          <Button type="button" onClick={() => open("enable")}>Set up</Button>
+          <Button type="button" onClick={() => open("enable")}>{tr("twoFactor.setUp")}</Button>
         ),
       })}
 
@@ -174,12 +177,12 @@ export function TwoFactorSection({ section }: { section: (props: { title: string
               <div className="xe:flex xe:flex-col xe:gap-3 xe:py-5">
                 {error ? <p role="alert" className="xe:text-sm xe:text-destructive">{error}</p> : null}
                 <Field>
-                  <FieldLabel htmlFor="xe-2fa-password">Password</FieldLabel>
+                  <FieldLabel htmlFor="xe-2fa-password">{tr("common.password")}</FieldLabel>
                   <Input id="xe-2fa-password" name="password" type="password" autoComplete="current-password" required autoFocus />
                 </Field>
               </div>
               <DialogFooter>
-                <Button type="button" variant="outline" onClick={close}>Cancel</Button>
+                <Button type="button" variant="outline" onClick={close}>{tr("common.cancel")}</Button>
                 <Button type="submit" variant={step.intent === "disable" ? "destructive" : "default"} disabled={pending}>
                   {pending && <Spinner className="xe:size-4" />}
                   {intentCopy.action}
@@ -189,39 +192,39 @@ export function TwoFactorSection({ section }: { section: (props: { title: string
           ) : step?.kind === "scan" ? (
             <form method="post" onSubmit={confirmCode}>
               <DialogHeader>
-                <DialogTitle>Scan with your authenticator app</DialogTitle>
-                <DialogDescription>Then enter the 6-digit code it shows.</DialogDescription>
+                <DialogTitle>{tr("twoFactor.scanWithYourAuthenticatorApp")}</DialogTitle>
+                <DialogDescription>{tr("twoFactor.thenEnterThe6DigitCodeItShows")}</DialogDescription>
               </DialogHeader>
               <div className="xe:flex xe:flex-col xe:items-center xe:gap-4 xe:py-5">
                 {/* biome-ignore lint/security/noDangerouslySetInnerHtml: SVG generated locally from the otpauth URI. */}
-                <div className="xe:size-44 xe:shrink-0 xe:rounded-lg xe:border xe:border-border xe:bg-white xe:p-2 xe:[&>svg]:block xe:[&>svg]:size-full" role="img" aria-label="QR code for your authenticator app" dangerouslySetInnerHTML={{ __html: qr }} />
+                <div className="xe:size-44 xe:shrink-0 xe:rounded-lg xe:border xe:border-border xe:bg-white xe:p-2 xe:[&>svg]:block xe:[&>svg]:size-full" role="img" aria-label={tr("twoFactor.qrCodeForYourAuthenticatorApp")} dangerouslySetInnerHTML={{ __html: qr }} />
                 <p className="xe:text-center xe:text-xs xe:text-muted-foreground">
-                  Can't scan? Enter this key: <code className="xe:font-mono xe:text-foreground">{manualKey(step.totpURI)}</code>
+                  {tr("twoFactor.canTScanEnterThisKey")} <code className="xe:font-mono xe:text-foreground">{manualKey(step.totpURI)}</code>
                 </p>
                 {error ? <p role="alert" className="xe:self-stretch xe:text-sm xe:text-destructive">{error}</p> : null}
                 <Field className="xe:self-stretch">
-                  <FieldLabel htmlFor="xe-2fa-setup-code">Code</FieldLabel>
+                  <FieldLabel htmlFor="xe-2fa-setup-code">{tr("common.code")}</FieldLabel>
                   <Input id="xe-2fa-setup-code" name="code" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9 ]{6,7}" maxLength={7} required autoFocus className="xe:font-mono xe:tracking-widest" />
                 </Field>
               </div>
               <DialogFooter>
-                <Button type="button" variant="outline" onClick={close}>Cancel</Button>
-                <Button type="submit" disabled={pending}>{pending && <Spinner className="xe:size-4" />}Turn on</Button>
+                <Button type="button" variant="outline" onClick={close}>{tr("common.cancel")}</Button>
+                <Button type="submit" disabled={pending}>{pending && <Spinner className="xe:size-4" />}{tr("twoFactor.turnOn")}</Button>
               </DialogFooter>
             </form>
           ) : step?.kind === "codes" ? (
             <>
               <DialogHeader>
-                <DialogTitle>{step.fresh ? "Two-factor authentication is on" : "Your new backup codes"}</DialogTitle>
+                <DialogTitle>{step.fresh ? tr("common.twoFactorAuthenticationIsOn") : tr("twoFactor.yourNewBackupCodes")}</DialogTitle>
                 <DialogDescription>
-                  Save these backup codes somewhere safe. Each one signs you in once if you lose your phone. They won't be shown again.
+                  {tr("twoFactor.saveTheseBackupCodesSomewhereSafeEachOneSignsYouIn")}
                 </DialogDescription>
               </DialogHeader>
               <div className="xe:py-5">
                 <BackupCodes codes={step.backupCodes} />
               </div>
               <DialogFooter>
-                <Button type="button" onClick={close}>I've saved them</Button>
+                <Button type="button" onClick={close}>{tr("twoFactor.iVeSavedThem")}</Button>
               </DialogFooter>
             </>
           ) : null}
@@ -239,6 +242,7 @@ const SHOWN_KEY = "xenon-2fa-reminded";
  * "Later" snoozes the reminder for `remindEveryDays` (per browser); it shows at most once per tab session.
  */
 export function TwoFactorReminder() {
+  const tr = useTranslation();
   const { user, basePath } = useAdmin();
   const { auth } = useAdminRuntime();
   const router = useAdminRouter();
@@ -266,15 +270,15 @@ export function TwoFactorReminder() {
         sessionStorage.setItem(SHOWN_KEY, "1");
       } catch {}
       toast("Protect your account with two-factor authentication", {
-        description: "It takes a minute with an authenticator app.",
+        description: tr("twoFactor.itTakesAMinuteWithAnAuthenticatorApp"),
         duration: 15_000,
-        action: { label: "Set up", onClick: () => router.push(adminRoutes.settings(basePath)) },
-        cancel: { label: "Later", onClick: snooze },
+        action: { label: tr("twoFactor.setUp"), onClick: () => router.push(adminRoutes.settings(basePath)) },
+        cancel: { label: tr("twoFactor.later"), onClick: snooze },
         onDismiss: snooze,
       });
     }, 1200);
     return () => clearTimeout(timer);
-  }, [auth.twoFactor, days, user.id, user.twoFactorEnabled, basePath, router]);
+  }, [auth.twoFactor, days, user.id, user.twoFactorEnabled, basePath, router, tr]);
 
   return null;
 }

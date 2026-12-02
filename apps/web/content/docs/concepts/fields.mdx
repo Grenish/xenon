@@ -88,8 +88,8 @@ role: select({
   ],
   required: true,
 }),
-tags: select({
-  options: ["tech", "design", "news"],
+channels: select({
+  options: ["web", "email", "print"],
   hasMany: true,
 }),
 ```
@@ -119,7 +119,25 @@ author: relation({ relationTo: "authors", required: true }),
 categories: relation({ relationTo: "categories", hasMany: true }),
 ```
 
-`media()` requires `relationTo` to point to a collection where `upload: true` is configured. Both helpers store document UUID strings and support `hasMany: true` for arrays of IDs.
+`media()` requires `relationTo` to point to a collection where `upload: true` is configured. Both helpers store document ID strings and support `hasMany: true` for arrays of IDs.
+
+### Categories and tags
+
+The playground and new starters give editors two collections under **Taxonomy**. Open **Categories** or **Tags** to add or rename a term. While editing a post, type a name into **Category** or **Tags**. Choose an existing term or choose **Create “…”** to create and select one. Saving the post records the selected IDs. Renaming a term updates its display name everywhere the site reads that relation.
+
+A post can have one category and several tags. Load their titles in a single query:
+
+```ts
+const posts = await xenon.find({
+  collection: "posts",
+  populate: {
+    category: { select: { title: true } },
+    tags: { select: { title: true } },
+  },
+});
+```
+
+If you have posts from the older playground, run `bun run --cwd apps/playground migrate:taxonomies` against its database once. The import creates term documents using the old option values as IDs. Existing posts, drafts, and version snapshots then resolve to the same terms. Running the command again preserves edited labels. For an existing starter with custom select values, use the same import pattern with your original values as IDs and the title field from your collection.
 
 ## Next steps
 

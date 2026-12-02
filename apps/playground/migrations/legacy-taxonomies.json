@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "collections": {
+    "categories": [
+      { "id": "news", "slug": null, "status": "published", "data": { "title": { "en": "News" } }, "draftData": null },
+      { "id": "guide", "slug": null, "status": "published", "data": { "title": { "en": "Guide" } }, "draftData": null },
+      { "id": "release", "slug": null, "status": "published", "data": { "title": { "en": "Release" } }, "draftData": null }
+    ],
+    "tags": [
+      { "id": "typescript", "slug": null, "status": "published", "data": { "title": "TypeScript" }, "draftData": null },
+      { "id": "nextjs", "slug": null, "status": "published", "data": { "title": "Next.js" }, "draftData": null },
+      { "id": "cms", "slug": null, "status": "published", "data": { "title": "CMS" }, "draftData": null }
+    ]
+  }
+}

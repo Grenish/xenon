@@ -2,9 +2,8 @@ import type {
   AutosaveOption,
   CollectionAccess,
   CollectionConfig,
-  CollectionHookData,
   CollectionHookDoc,
-  CollectionHooks,
+  SchemaCollectionHooks,
   FieldsMap,
   SystemKey,
   TextFieldKeys,
@@ -41,7 +40,7 @@ export interface DefineCollectionInput<
   };
   access?: CollectionAccess;
   /** Lifecycle hooks, typed from `fields`. Server-only. */
-  hooks?: NoInfer<CollectionHooks<CollectionHookData<Fs, Up>, CollectionHookDoc<Fs, Up>>>;
+  hooks?: NoInfer<SchemaCollectionHooks<Fs, Up>>;
 }
 
 export const DEFAULT_MAX_VERSIONS = 50;

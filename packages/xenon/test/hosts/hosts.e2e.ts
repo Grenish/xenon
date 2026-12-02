@@ -65,6 +65,12 @@ const FIXTURES: readonly FixtureSpec[] = [
     startCmd: () => ["bun", "./serve.ts"],
   },
   {
+    name: "React Router v7 (framework mode)",
+    dir: join(FIXTURES_DIR, "react-router"),
+    buildCmd: ["bun", "run", "build"],
+    startCmd: () => ["node", "./node_modules/@react-router/serve/dist/cli.js", "./build/server/index.js"],
+  },
+  {
     name: "Next.js 16 (AdminPage)",
     dir: join(FIXTURES_DIR, "next"),
     adminShell: "next",

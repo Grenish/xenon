@@ -19,6 +19,7 @@ export type {
   AdminRouter,
   HistoryRouterOptions,
 } from "./shared/router";
+export { useTranslation } from "./admin/language";
 export { AdminRoot } from "./admin/root";
 export type { AdminRootProps } from "./admin/root";
 export { createHttpAdminAction, fetchAdminData, useAdminRuntime } from "./admin/runtime";

@@ -6,6 +6,7 @@ import {
   type jsonSchemaValidator,
   McpServer,
 } from "@modelcontextprotocol/server";
+import { localesOf, type LocalizationConfig, type LocaleOptions } from "../core/localization";
 import { isXenonError } from "../core/errors";
 import type { AnyGlobal } from "../core/global";
 import type {
@@ -152,7 +153,16 @@ function buildInstructions(options: McpServerOptions): string {
   return parts.join("\n");
 }
 
-function wrapSchema(schema: JsonSchemaType, validator?: jsonSchemaValidator) {
+function wrapSchema(schema: JsonSchemaType, validator?: jsonSchemaValidator, localization?: LocalizationConfig) {
+  const loc = localesOf(localization);
+  if (loc) {
+    const codes = loc.locales.map(l => l.code);
+    schema = { ...schema, properties: {
+      ...(schema.properties as Record<string, unknown>),
+      locale: { type: "string", enum: [...codes, "all"], description: "Content locale. Use all to read or write translation maps." },
+      fallbackLocale: { anyOf: [{ type: "string", enum: codes }, { const: false }] },
+    } } as JsonSchemaType;
+  }
   return validator ? fromJsonSchema(schema, validator) : fromJsonSchema(schema);
 }
 
@@ -160,6 +170,11 @@ function collectionLabels(collection: AnyCollection): { singular: string; plural
   const singular = collection.labels?.singular ?? collection.slug;
   const plural = collection.labels?.plural ?? collection.slug;
   return { singular, plural };
+}
+
+function localeArgs(args: unknown): LocaleOptions {
+  const { locale, fallbackLocale } = (args ?? {}) as LocaleOptions;
+  return { locale, fallbackLocale };
 }
 
 function apiContext(user: XenonUser) {
@@ -209,7 +224,7 @@ function registerCollectionSurface(
       {
         title: `Find ${plural}`,
         description: `Search and list "${collection.slug}" documents with optional where filter, full-text search, sorting, pagination, draft reading, select, and populate.`,
-        inputSchema: wrapSchema(buildFindInputSchema(collection, perms.deniedRead), validator),
+        inputSchema: wrapSchema(buildFindInputSchema(collection, perms.deniedRead), validator, xenon.config.localization),
         annotations: {
           readOnlyHint: true,
           destructiveHint: false,
@@ -240,7 +255,7 @@ function registerCollectionSurface(
             draft: args.draft,
             select: args.select,
             populate: args.populate,
-            ...ctx,
+            ...localeArgs(rawArgs), ...ctx,
           });
         });
       },
@@ -251,7 +266,7 @@ function registerCollectionSurface(
       {
         title: `Get ${singular}`,
         description: `Fetch a single "${collection.slug}" document by id or slug.`,
-        inputSchema: wrapSchema(buildGetInputSchema(collection), validator),
+        inputSchema: wrapSchema(buildGetInputSchema(collection), validator, xenon.config.localization),
         annotations: {
           readOnlyHint: true,
           destructiveHint: false,
@@ -281,7 +296,7 @@ function registerCollectionSurface(
                 draft: args.draft,
                 select: args.select,
                 populate: args.populate,
-                ...ctx,
+                ...localeArgs(rawArgs), ...ctx,
               })
             : await xenon.findBySlug({
                 collection: collection.slug,
@@ -289,7 +304,7 @@ function registerCollectionSurface(
                 draft: args.draft,
                 select: args.select,
                 populate: args.populate,
-                ...ctx,
+                ...localeArgs(rawArgs), ...ctx,
               });
           if (!doc) {
             return { found: false, document: null };
@@ -308,7 +323,7 @@ function registerCollectionSurface(
         description: drafts
           ? `Create a new "${collection.slug}" document. Always saves as a draft (draft: true) for review.`
           : `Create a new "${collection.slug}" document.`,
-        inputSchema: wrapSchema(buildCreateInputSchema(collection, perms.deniedCreate), validator),
+        inputSchema: wrapSchema(buildCreateInputSchema(collection, perms.deniedCreate), validator, xenon.config.localization),
         annotations: {
           readOnlyHint: false,
           destructiveHint: false,
@@ -324,7 +339,7 @@ function registerCollectionSurface(
             data: args.data as RuntimeInput,
             ...(args.slug !== undefined ? { slug: args.slug } : {}),
             draft: true,
-            ...ctx,
+            ...localeArgs(rawArgs), ...ctx,
           }),
         );
       },
@@ -339,7 +354,7 @@ function registerCollectionSurface(
         description: drafts
           ? `Update an existing "${collection.slug}" document by id. Always saves changes to the draft copy (draft: true) without publishing.`
           : `Update an existing "${collection.slug}" document by id.`,
-        inputSchema: wrapSchema(buildUpdateInputSchema(collection, perms.deniedUpdate), validator),
+        inputSchema: wrapSchema(buildUpdateInputSchema(collection, perms.deniedUpdate), validator, xenon.config.localization),
         annotations: {
           readOnlyHint: false,
           destructiveHint: false,
@@ -362,7 +377,7 @@ function registerCollectionSurface(
             ...(args.slug !== undefined ? { slug: args.slug } : {}),
             ...(args.expectedUpdatedAt !== undefined ? { expectedUpdatedAt: args.expectedUpdatedAt } : {}),
             draft: true,
-            ...ctx,
+            ...localeArgs(rawArgs), ...ctx,
           }),
         );
       },
@@ -375,7 +390,7 @@ function registerCollectionSurface(
       {
         title: `Publish ${singular}`,
         description: `Publish the current draft of a "${collection.slug}" document, making it live. Runs full publish validation.`,
-        inputSchema: wrapSchema(buildIdInputSchema({ withConcurrency: true }), validator),
+        inputSchema: wrapSchema(buildIdInputSchema({ withConcurrency: true }), validator, xenon.config.localization),
         annotations: {
           readOnlyHint: false,
           destructiveHint: false,
@@ -392,7 +407,7 @@ function registerCollectionSurface(
             data: {},
             draft: false,
             ...(args.expectedUpdatedAt !== undefined ? { expectedUpdatedAt: args.expectedUpdatedAt } : {}),
-            ...ctx,
+            ...localeArgs(rawArgs), ...ctx,
           }),
         );
       },
@@ -405,7 +420,7 @@ function registerCollectionSurface(
       {
         title: `Unpublish ${singular}`,
         description: `Unpublish a live "${collection.slug}" document, reverting its status to draft.`,
-        inputSchema: wrapSchema(buildIdInputSchema(), validator),
+        inputSchema: wrapSchema(buildIdInputSchema(), validator, xenon.config.localization),
         annotations: {
           readOnlyHint: false,
           destructiveHint: false,
@@ -419,7 +434,7 @@ function registerCollectionSurface(
           xenon.unpublish({
             collection: collection.slug,
             id: args.id,
-            ...ctx,
+            ...localeArgs(rawArgs), ...ctx,
           }),
         );
       },
@@ -434,7 +449,7 @@ function registerCollectionSurface(
         description: collection.trash
           ? `Move a "${collection.slug}" document to the trash by id.`
           : `Permanently delete a "${collection.slug}" document by id.`,
-        inputSchema: wrapSchema(buildIdInputSchema(), validator),
+        inputSchema: wrapSchema(buildIdInputSchema(), validator, xenon.config.localization),
         annotations: {
           readOnlyHint: false,
           destructiveHint: true,
@@ -448,7 +463,7 @@ function registerCollectionSurface(
           xenon.delete({
             collection: collection.slug,
             id: args.id,
-            ...ctx,
+            ...localeArgs(rawArgs), ...ctx,
           }),
         );
       },
@@ -495,7 +510,7 @@ function registerGlobalSurface(
       {
         title: `Get ${label} Global`,
         description: `Read the "${global.slug}" global singleton.`,
-        inputSchema: wrapSchema(buildGlobalGetInputSchema(global), validator),
+        inputSchema: wrapSchema(buildGlobalGetInputSchema(global), validator, xenon.config.localization),
         annotations: {
           readOnlyHint: true,
           destructiveHint: false,
@@ -515,7 +530,7 @@ function registerGlobalSurface(
             draft: args.draft,
             select: args.select,
             populate: args.populate,
-            ...ctx,
+            ...localeArgs(rawArgs), ...ctx,
           }),
         );
       },
@@ -530,7 +545,7 @@ function registerGlobalSurface(
         description: drafts
           ? `Update the "${global.slug}" global singleton. Always saves changes as a draft (draft: true) without publishing.`
           : `Update the "${global.slug}" global singleton.`,
-        inputSchema: wrapSchema(buildGlobalUpdateInputSchema(global, perms.deniedUpdate), validator),
+        inputSchema: wrapSchema(buildGlobalUpdateInputSchema(global, perms.deniedUpdate), validator, xenon.config.localization),
         annotations: {
           readOnlyHint: false,
           destructiveHint: false,
@@ -546,7 +561,7 @@ function registerGlobalSurface(
             data: args.data as GlobalRuntimeInput,
             ...(args.expectedUpdatedAt !== undefined ? { expectedUpdatedAt: args.expectedUpdatedAt } : {}),
             draft: true,
-            ...ctx,
+            ...localeArgs(rawArgs), ...ctx,
           }),
         );
       },
@@ -559,7 +574,7 @@ function registerGlobalSurface(
       {
         title: `Publish ${label} Global`,
         description: `Publish the current draft of the "${global.slug}" global singleton, making it live.`,
-        inputSchema: wrapSchema(buildGlobalPublishInputSchema(), validator),
+        inputSchema: wrapSchema(buildGlobalPublishInputSchema(), validator, xenon.config.localization),
         annotations: {
           readOnlyHint: false,
           destructiveHint: false,
@@ -575,7 +590,7 @@ function registerGlobalSurface(
             data: {},
             draft: false,
             ...(args.expectedUpdatedAt !== undefined ? { expectedUpdatedAt: args.expectedUpdatedAt } : {}),
-            ...ctx,
+            ...localeArgs(rawArgs), ...ctx,
           }),
         );
       },
@@ -588,7 +603,7 @@ function registerGlobalSurface(
       {
         title: `Unpublish ${label} Global`,
         description: `Unpublish the "${global.slug}" global singleton, reverting its status to draft.`,
-        inputSchema: wrapSchema(buildEmptyInputSchema(), validator),
+        inputSchema: wrapSchema(buildEmptyInputSchema(), validator, xenon.config.localization),
         annotations: {
           readOnlyHint: false,
           destructiveHint: false,
@@ -596,11 +611,11 @@ function registerGlobalSurface(
           openWorldHint: false,
         },
       },
-      async () =>
+      async (rawArgs) =>
         runTool(() =>
           xenon.unpublishGlobal({
             slug: global.slug,
-            ...ctx,
+            ...localeArgs(rawArgs), ...ctx,
           }),
         ),
     );

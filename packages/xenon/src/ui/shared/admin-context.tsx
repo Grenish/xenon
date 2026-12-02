@@ -14,3 +14,8 @@ export function useAdmin(): AdminContextValue {
   if (!ctx) throw new Error("[xenon] useAdmin() must be used inside <AdminProvider>.");
   return ctx;
 }
+
+/** Optional admin context for components (e.g. standalone `<FormRenderer>`) that may render outside `<AdminProvider>`. */
+export function useOptionalAdmin(): AdminContextValue | null {
+  return useContext(AdminContext);
+}

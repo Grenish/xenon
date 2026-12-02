@@ -14,6 +14,7 @@ import {
   unpublishedChangesOnPage,
 } from "../../http/admin-loader";
 import type { AdminTheme } from "../../ui/shared/services";
+import type { AdminComponents } from "../../ui/shared/admin-extensions";
 import { getXenon } from "../xenon";
 import { type AdminActionInput, type AdminActionResult, mergeSessionHeaders } from "./action";
 
@@ -26,6 +27,23 @@ export interface AdminPageProps {
   action?: (input: AdminActionInput) => Promise<AdminActionResult>;
   params: Promise<{ segments?: string[] }>;
   searchParams: Promise<Record<string, string | string[] | undefined>>;
+  /**
+   * Custom field inputs by key (#27), for fields with `admin: { component: "color-picker" }`.
+   * Import them from a `"use client"` module: `components={{ "color-picker": ColorPicker }}`.
+   */
+  components?: AdminComponents;
+}
+
+/**
+ * Metadata for the admin route (#27): `export const metadata = adminMetadata(config);`. Uses the
+ * branding from `config.admin` (title, icon) and keeps the admin out of search engines.
+ */
+export function adminMetadata(config: Pick<XenonConfig, "admin">): { title: string; icons?: { icon: string }; robots: { index: false; follow: false } } {
+  return {
+    title: `${config.admin.title ?? "Xenon"} Admin`,
+    ...(config.admin.icon ? { icons: { icon: config.admin.icon } } : {}),
+    robots: { index: false, follow: false },
+  };
 }
 
 /**
@@ -40,7 +58,7 @@ export function AdminPage(props: AdminPageProps) {
   );
 }
 
-async function AdminPageContent({ config, action, params, searchParams }: AdminPageProps) {
+async function AdminPageContent({ config, action, params, searchParams, components }: AdminPageProps) {
   const [{ segments = [] }, query, headers, cookieStore] = await Promise.all([params, searchParams, nextHeaders(), cookies()]);
   const theme = (cookieStore.get("xenon-theme")?.value as AdminTheme | undefined) ?? "system";
 
@@ -63,6 +81,8 @@ async function AdminPageContent({ config, action, params, searchParams }: AdminP
   const renderShell = (children: ReactNode) => (
     <NextAdminRouter>
       <AdminRoot
+        localization={payload.shell.localization}
+        translations={payload.shell.translations}
         theme={payload.shell.theme}
         basePath={payload.shell.basePath}
         apiPath={payload.shell.apiPath}
@@ -75,6 +95,9 @@ async function AdminPageContent({ config, action, params, searchParams }: AdminP
         roles={payload.shell.roles}
         apiKeys={payload.shell.apiKeys}
         auth={payload.shell.auth}
+        branding={payload.shell.branding}
+        components={components}
+        ai={payload.shell.ai}
       >
         {children}
       </AdminRoot>

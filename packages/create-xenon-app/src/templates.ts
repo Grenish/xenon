@@ -1,4 +1,5 @@
 import pkg from "../package.json" with { type: "json" };
+import { createFrameworkStarters, renderSharedXenonConfig } from "./framework-templates";
 import { DOCS_URL, contentTs, globalsCss, layoutTsx, pageTsx, postPageTsx, siteTsx } from "./next-starter-files";
 
 export type DatabaseChoice = "pglite" | "postgres";
@@ -30,68 +31,6 @@ export interface StarterTemplate {
   readonly label: string;
   readonly description: string;
   generate(options: StarterTemplateOptions): StarterTemplateResult;
-}
-
-function renderXenonConfig(db: DatabaseChoice): string {
-  const dbImport =
-    db === "postgres"
-      ? `import { postgresAdapter } from "xenon-cms/postgres";`
-      : `import { pgliteAdapter } from "xenon-cms/pglite";`;
-  const dbLine =
-    db === "postgres"
-      ? `  db: postgresAdapter({ connectionString: process.env.DATABASE_URL! }),`
-      : `  db: pgliteAdapter({ dataDir: ".xenon/pgdata" }),`;
-
-  return `import {
-  boolean,
-  defineCollection,
-  defineConfig,
-  media,
-  richText,
-  select,
-  text,
-  textarea,
-} from "xenon-cms";
-import type { InferCollectionType } from "xenon-cms";
-${dbImport}
-import { LocalStorageAdapter } from "xenon-cms/storage/local";
-
-export const mediaCollection = defineCollection({
-  slug: "media",
-  upload: true,
-  fields: {
-    alt: text({ required: true }),
-  },
-});
-
-export const posts = defineCollection({
-  slug: "posts",
-  slugFrom: "title",
-  admin: { useAsTitle: "title" },
-  fields: {
-    title: text({ required: true, maxLength: 200 }),
-    excerpt: textarea(),
-    category: select({ options: ["news", "guide", "release"], defaultValue: "news" }),
-    featured: boolean({ defaultValue: false }),
-    cover: media({ relationTo: "media" }),
-    body: richText(),
-  },
-});
-
-export type Post = InferCollectionType<typeof posts>;
-export type Media = InferCollectionType<typeof mediaCollection>;
-
-export default defineConfig({
-  collections: [posts, mediaCollection],
-${dbLine}
-  storage: new LocalStorageAdapter({ directory: ".xenon/uploads" }),
-  auth: {
-    apiKeys: process.env.XENON_API_KEY
-      ? [{ key: process.env.XENON_API_KEY, role: "editor", name: "api" }]
-      : [],
-  },
-});
-`;
 }
 
 function renderEnvExample(db: DatabaseChoice): string {
@@ -200,7 +139,7 @@ export default nextConfig;
         )}\n`,
       },
       { path: "next.config.ts", content: nextConfig },
-      { path: `${base}xenon.config.ts`, content: renderXenonConfig(db) },
+      { path: `${base}xenon.config.ts`, content: renderSharedXenonConfig(db) },
       { path: `${base}app/layout.tsx`, content: layoutTsx(projectName) },
       { path: `${base}app/globals.css`, content: globalsCss },
       { path: `${base}app/page.tsx`, content: pageTsx.replaceAll("app/page.tsx", `${base}app/page.tsx`) },
@@ -269,20 +208,33 @@ Documentation: <${DOCS_URL}>
 };
 
 /**
- * Pluggable starter registry. Non-Next starters (Web Fetch / Hono, Astro, TanStack Start) register
- * here once `xenon-cms/http` (#8) lands so generated apps never import `next/*` unnecessarily.
+ * Registered starter templates across Next.js, Astro, TanStack Start, React Router v7, SvelteKit, and Hono (#28).
  */
-export const STARTER_TEMPLATES: readonly StarterTemplate[] = [nextStarter];
+export const STARTER_TEMPLATES: readonly StarterTemplate[] = [
+  nextStarter,
+  ...createFrameworkStarters(XENON_VERSION_RANGE),
+];
+
+const TEMPLATE_ALIASES: Record<string, string> = {
+  nextjs: "next",
+  "next.js": "next",
+  tanstack: "tanstack-start",
+  start: "tanstack-start",
+  reactrouter: "react-router",
+  remix: "react-router",
+  rr: "react-router",
+  "svelte-kit": "sveltekit",
+  svelte: "sveltekit",
+  node: "hono",
+};
 
 export function getStarterTemplate(
   id: string,
   templates: readonly StarterTemplate[] = STARTER_TEMPLATES,
 ): StarterTemplate | undefined {
   const normalized = id.trim().toLowerCase();
-  if (normalized === "nextjs" || normalized === "next.js") {
-    return templates.find((t) => t.id === "next");
-  }
-  return templates.find((t) => t.id === normalized);
+  const canonical = TEMPLATE_ALIASES[normalized] ?? normalized;
+  return templates.find((t) => t.id === canonical || t.id === normalized);
 }
 
 export function listStarterTemplateIds(templates: readonly StarterTemplate[] = STARTER_TEMPLATES): string[] {

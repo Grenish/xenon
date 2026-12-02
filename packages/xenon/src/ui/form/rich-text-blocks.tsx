@@ -5,6 +5,8 @@
  * block's own fields. The block list comes from `richText({ blocks })` through context, so one
  * editor extension serves every rich text field.
  */
+import { editorValues } from "./locale-values";
+import { useAdminLanguage, useTranslation } from "../admin/language";
 import { createContext, useContext, useState, type RefObject } from "react";
 import { NodeViewWrapper, ReactNodeViewRenderer, type Editor, type NodeViewProps } from "@tiptap/react";
 import { RiDeleteBin6Line, RiDraggable, RiPencilLine, RiPuzzle2Line } from "@remixicon/react";
@@ -65,10 +67,12 @@ export function blockSummary(fields: ClientField[], data: unknown): string {
 }
 
 function BlockCard({ node, getPos, selected, deleteNode }: NodeViewProps) {
+  const tr = useTranslation();
   const { blocks, disabled, edit } = useContext(RichTextBlocksContext);
   const blockType = String(node.attrs.blockType ?? "");
   const block = blocks.find((b) => b.slug === blockType);
-  const summary = block ? blockSummary(block.fields, node.attrs.data) : "";
+  const { locale } = useAdminLanguage();
+  const summary = block && isRecord(node.attrs.data) ? blockSummary(block.fields, editorValues(block.fields, node.attrs.data, locale)) : "";
   const open = () => {
     const at = typeof getPos === "function" ? getPos() : undefined;
     if (block && !disabled && typeof at === "number") edit(at);
@@ -82,12 +86,12 @@ function BlockCard({ node, getPos, selected, deleteNode }: NodeViewProps) {
         : <span className="xe:w-1" />}
       <span className="xe:grid xe:size-8 xe:shrink-0 xe:place-items-center xe:rounded-md xe:border xe:border-border xe:bg-background"><RiPuzzle2Line className="xe:size-4 xe:text-muted-foreground" /></span>
       <span className="xe:min-w-0 xe:flex-1">
-        <span className="xe:block xe:font-medium xe:leading-5">{block ? block.labels.singular : `Unknown block "${blockType}"`}</span>
-        <span className="xe:block xe:truncate xe:text-xs xe:leading-4 xe:text-muted-foreground">{block ? summary || "Empty" : "This block type was removed from the config."}</span>
+        <span className="xe:block xe:font-medium xe:leading-5">{block ? block.labels.singular : tr("richTextBlocks.unknownBlock", { blockType })}</span>
+        <span className="xe:block xe:truncate xe:text-xs xe:leading-4 xe:text-muted-foreground">{block ? summary || tr("common.empty") : tr("richTextBlocks.thisBlockTypeWasRemovedFromTheConfig")}</span>
       </span>
       {!disabled ? <span className="xe:flex xe:shrink-0 xe:items-center xe:gap-0.5">
-        {block ? <Button type="button" size="sm" variant="ghost" onClick={open} aria-label={`Edit ${block.labels.singular}`}><RiPencilLine />Edit</Button> : null}
-        <Button type="button" size="icon-sm" variant="ghost" aria-label={`Remove ${block?.labels.singular ?? "block"}`} className="xe:text-muted-foreground xe:hover:text-destructive" onClick={() => deleteNode()}><RiDeleteBin6Line /></Button>
+        {block ? <Button type="button" size="sm" variant="ghost" onClick={open} aria-label={tr("richTextBlocks.edit", { singular: block.labels.singular })}><RiPencilLine />{tr("common.edit")}</Button> : null}
+        <Button type="button" size="icon-sm" variant="ghost" aria-label={tr("common.remove", { value: block?.labels.singular ?? "block" })} className="xe:text-muted-foreground xe:hover:text-destructive" onClick={() => deleteNode()}><RiDeleteBin6Line /></Button>
       </span> : null}
     </div>
   </NodeViewWrapper>;
@@ -125,11 +129,12 @@ export function BlockDialog({ editor, target, onClose, returnFocus }: {
 }
 
 function BlockDialogContent({ editor, target, onClose, returnFocus }: { editor: Editor; target: BlockDialogTarget; onClose(): void; returnFocus?: RefObject<HTMLElement | null> }) {
+  const tr = useTranslation();
   const { block, pos } = target;
   const [data, setData] = useState(target.data);
   const [errors, setErrors] = useState<Record<string, string>>({});
   function save() {
-    const invalid = validateFields(block.fields, data, false);
+    const invalid = validateFields(block.fields, data, false, undefined, tr);
     setErrors(invalid);
     if (Object.keys(invalid).length) return;
     const value = toPlainJson(normalizeFormData(block.fields, data));
@@ -145,15 +150,15 @@ function BlockDialogContent({ editor, target, onClose, returnFocus }: { editor: 
   }
   return <DialogContent finalFocus={returnFocus} className="xe:flex xe:max-h-[85dvh] xe:flex-col xe:overflow-y-auto xe:sm:max-w-xl">
     <DialogHeader>
-      <DialogTitle>{pos === null ? `Add ${block.labels.singular.toLowerCase()}` : `Edit ${block.labels.singular.toLowerCase()}`}</DialogTitle>
-      <DialogDescription>{block.description ?? "This block is part of the text."}</DialogDescription>
+      <DialogTitle>{pos === null ? tr("richTextBlocks.add", { value: block.labels.singular.toLowerCase() }) : tr("richTextBlocks.edit2", { value: block.labels.singular.toLowerCase() })}</DialogTitle>
+      <DialogDescription>{block.description ?? tr("richTextBlocks.thisBlockIsPartOfTheText")}</DialogDescription>
     </DialogHeader>
     <form method="post" className="xe:flex xe:flex-col xe:gap-5" onSubmit={(event) => { event.preventDefault(); event.stopPropagation(); save(); }}>
       <FormRenderer fields={block.fields} data={data} errors={errors}
         onChange={(name, value) => { setData((previous) => ({ ...previous, [name]: value })); setErrors((previous) => { const { [name]: _, ...rest } = previous; return rest; }); }} />
       <DialogFooter>
-        <Button type="button" variant="outline" onClick={onClose}>Cancel</Button>
-        <Button type="submit">{pos === null ? "Add block" : "Save block"}</Button>
+        <Button type="button" variant="outline" onClick={onClose}>{tr("common.cancel")}</Button>
+        <Button type="submit">{pos === null ? tr("common.addBlock") : tr("richTextBlocks.saveBlock")}</Button>
       </DialogFooter>
     </form>
   </DialogContent>;

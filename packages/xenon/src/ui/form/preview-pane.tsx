@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslation } from "../admin/language";
 import {
   RiCloseLine,
   RiComputerLine,
@@ -59,6 +60,7 @@ export function PreviewSplitPane({
   onClose,
   children,
 }: PreviewSplitPaneProps) {
+  const tr = useTranslation();
   const { services } = useAdmin();
   const [viewport, setViewport] = useState<PreviewViewport>("desktop");
   const [preview, setPreview] = useState<PreviewInfo | null>(null);
@@ -80,7 +82,7 @@ export function PreviewSplitPane({
     if (!open) return;
     if (!services.previewUrl) {
       setPreview(null);
-      setError("Live preview is not available in this environment.");
+      setError(tr("previewPane.livePreviewIsNotAvailableInThisEnvironment"));
       return;
     }
     let cancelled = false;
@@ -107,7 +109,7 @@ export function PreviewSplitPane({
       .catch(() => {
         if (cancelled) return;
         setPreview(null);
-        setError("Could not load preview URL.");
+        setError(tr("previewPane.couldNotLoadPreviewUrl"));
       })
       .finally(() => {
         if (!cancelled) setLoading(false);
@@ -115,7 +117,7 @@ export function PreviewSplitPane({
     return () => {
       cancelled = true;
     };
-  }, [open, kind, slug, id, savedVersion, reloadNonce, services]);
+  }, [open, kind, slug, id, savedVersion, reloadNonce, services, tr]);
 
   const resolveTargetOrigin = useCallback((): string | null => {
     if (!preview || typeof window === "undefined") return null;
@@ -182,11 +184,11 @@ export function PreviewSplitPane({
       </div>
 
       <section
-        aria-label="Live preview"
+        aria-label={tr("previewPane.livePreview")}
         className="xe:flex xe:min-h-[34rem] xe:flex-col xe:border-t xe:border-border xe:bg-muted/40 xe:xl:min-h-0 xe:xl:border-t-0 xe:xl:border-l"
       >
         <div className="xe:flex xe:h-11 xe:shrink-0 xe:items-center xe:gap-1.5 xe:border-b xe:border-border xe:bg-background xe:px-3">
-          <div role="group" aria-label="Preview viewport" className="xe:flex xe:items-center xe:gap-0.5 xe:rounded-md xe:border xe:border-border xe:bg-muted/50 xe:p-0.5">
+          <div role="group" aria-label={tr("previewPane.previewViewport")} className="xe:flex xe:items-center xe:gap-0.5 xe:rounded-md xe:border xe:border-border xe:bg-muted/50 xe:p-0.5">
             {VIEWPORTS.map((preset) => {
               const Icon = preset.icon;
               const selected = viewport === preset.id;
@@ -211,14 +213,14 @@ export function PreviewSplitPane({
           </div>
 
           <div className="xe:min-w-0 xe:flex-1 xe:truncate xe:rounded-md xe:bg-muted/60 xe:px-2.5 xe:py-1 xe:font-mono xe:text-xs xe:text-muted-foreground" title={preview?.url ?? undefined}>
-            {loading ? "Loading preview…" : preview?.url ?? "No preview URL"}
+            {loading ? tr("previewPane.loadingPreview") : preview?.url ?? tr("previewPane.noPreviewUrl")}
           </div>
 
           <Button
             type="button"
             variant="ghost"
             size="icon"
-            aria-label="Reload preview"
+            aria-label={tr("previewPane.reloadPreview")}
             disabled={loading}
             onClick={() => setReloadNonce((n) => n + 1)}
           >
@@ -230,14 +232,14 @@ export function PreviewSplitPane({
               href={preview.enterUrl}
               target="_blank"
               rel="noreferrer"
-              aria-label="Open preview in new tab"
+              aria-label={tr("previewPane.openPreviewInNewTab")}
               className="xe:inline-flex xe:size-8 xe:items-center xe:justify-center xe:rounded-md xe:text-muted-foreground xe:transition-colors xe:hover:bg-accent xe:hover:text-foreground"
             >
               <RiExternalLinkLine className="xe:size-4" aria-hidden />
             </a>
           ) : null}
 
-          <Button type="button" variant="ghost" size="icon" aria-label="Close preview" onClick={onClose}>
+          <Button type="button" variant="ghost" size="icon" aria-label={tr("previewPane.closePreview")} onClick={onClose}>
             <RiCloseLine />
           </Button>
         </div>
@@ -245,16 +247,16 @@ export function PreviewSplitPane({
         <div className="xe:flex xe:min-h-0 xe:flex-1 xe:justify-center xe:overflow-auto xe:p-3">
           {error ? (
             <div className="xe:m-auto xe:flex xe:max-w-sm xe:flex-col xe:items-center xe:gap-2 xe:rounded-lg xe:border xe:border-border xe:bg-background xe:p-5 xe:text-center">
-              <p className="xe:text-sm xe:font-medium xe:text-foreground">Preview unavailable</p>
+              <p className="xe:text-sm xe:font-medium xe:text-foreground">{tr("previewPane.previewUnavailable")}</p>
               <p className="xe:text-xs xe:text-muted-foreground">{error}</p>
               <Button type="button" variant="outline" size="sm" onClick={() => setReloadNonce((n) => n + 1)}>
-                Try again
+                {tr("previewPane.tryAgain")}
               </Button>
             </div>
           ) : loading && !preview ? (
             <div className="xe:m-auto xe:flex xe:items-center xe:gap-2 xe:text-sm xe:text-muted-foreground">
               <Spinner />
-              <span>Preparing preview…</span>
+              <span>{tr("previewPane.preparingPreview")}</span>
             </div>
           ) : preview ? (
             <div
@@ -265,16 +267,16 @@ export function PreviewSplitPane({
                 key={`${frameKey}:${preview.enterUrl}`}
                 ref={iframeRef}
                 src={preview.enterUrl}
-                title={`Live preview for ${slug}`}
+                title={tr("previewPane.livePreviewFor", { slug })}
                 onLoad={postLiveUpdate}
                 className="xe:h-full xe:w-full xe:border-0"
               />
             </div>
           ) : (
             <div className="xe:m-auto xe:flex xe:max-w-sm xe:flex-col xe:items-center xe:gap-1.5 xe:rounded-lg xe:border xe:border-border xe:bg-background xe:p-5 xe:text-center">
-              <p className="xe:text-sm xe:font-medium xe:text-foreground">No preview URL yet</p>
+              <p className="xe:text-sm xe:font-medium xe:text-foreground">{tr("previewPane.noPreviewUrlYet")}</p>
               <p className="xe:text-xs xe:text-muted-foreground">
-                Save a draft or fill in the fields required by this {kind}&rsquo;s preview URL, then reload.
+                {tr("previewPane.saveADraftOrFillInTheFieldsRequiredByThis")} {kind}{tr("previewPane.rsquoSPreviewUrlThenReload")}
               </p>
             </div>
           )}

@@ -1,0 +1,111 @@
+---
+title: Localization
+description: Translate collection and global fields, query content with language fallbacks, and customize the language of the admin.
+---
+
+## Configure content languages
+
+Declare the languages you publish and mark each field that editors can translate. The default language supplies content for existing callers. Labels appear in the admin language switcher.
+
+```ts title="src/xenon.config.ts"
+import { defineCollection, defineConfig, richText, text } from "xenon-cms";
+
+const posts = defineCollection({
+  slug: "posts",
+  slugFrom: "title",
+  versions: true,
+  fields: {
+    title: text({ localized: true, required: true }),
+    body: richText({ localized: true }),
+    byline: text(),
+  },
+});
+
+export default defineConfig({
+  collections: [posts],
+  localization: {
+    defaultLocale: "en",
+    locales: [
+      { code: "en", label: "English" },
+      { code: "fr", label: "Français" },
+      { code: "fr-CA", label: "Français (Canada)", fallback: "fr" },
+    ],
+  },
+});
+```
+
+A locale can also be a code such as `"en"`. Its `fallback` accepts one code or an ordered array of codes. Xenon checks for duplicates, unknown codes and cycles. Reads try the selected locale, its fallback chain and finally the default locale. Set `localization.fallback: false` to disable fallback by default.
+
+Every field type supports `localized`, including relations, rich text, groups, arrays and blocks. For a shared array of translated captions, mark the caption field. For independently translated layouts, mark the array or blocks field itself. A localized container owns its entire subtree. Xenon rejects nested localization and `index` or `unique` inside a localized field.
+
+## Read and write translations
+
+```ts
+const post = await xenon.create({
+  collection: "posts",
+  data: { title: "The orchard", byline: "Alex" },
+});
+
+await xenon.update({
+  collection: "posts",
+  id: post.id,
+  locale: "fr",
+  data: { title: "Le verger" },
+});
+
+const canadian = await xenon.findById({
+  collection: "posts", id: post.id, locale: "fr-CA",
+});
+// canadian?.title is "Le verger"
+
+const exact = await xenon.findById({
+  collection: "posts", id: post.id, locale: "fr-CA", fallbackLocale: false,
+});
+// exact?.title is null
+
+const translations = await xenon.findById({
+  collection: "posts", id: post.id, locale: "all",
+});
+// translations?.title is { en: "The orchard", fr: "Le verger" }
+```
+
+A single-locale write merges that translation into the stored map. Shared fields such as `byline` keep one value. Include existing row IDs when updating a shared array or blocks field so translations follow their rows through reordering. Use `locale: "all"` to import or edit whole maps. Each map you supply replaces the previous map, and omitted fields retain their values. Required fields must have a value in the default locale when published.
+
+Fallback applies to missing and `null` translations. The API treats `""`, `false`, `0` and `[]` as explicit values. Clearing a translated text input in the admin sends `null` for that language so fallback can resume. A configured field default still applies in the default locale.
+
+The same options apply to collection lists, globals, versions and REST requests. For example, `GET /api/xenon/posts?locale=fr-CA&fallbackLocale=false` returns exact translations. `PATCH /api/xenon/posts/{id}?locale=fr` takes a body such as `{"title":"Le verger"}`. You can pass a locale code as `fallbackLocale` to select an alternative fallback chain. MCP tools that read or write documents also accept the locale options.
+
+Filters and sorts on translated fields use their resolved values in the requested language before pagination. A query with `locale: "all"` uses the default locale’s own values for filtering and sorting, even if `fallbackLocale` is set. Full-text search matches indexed text across all translations. Populated documents and resolved rich text use the same content locale as the parent. The raw `"all"` form preserves relation IDs and rich-text snapshots inside translation maps.
+
+## Edit and publish
+
+Open a document or global and use **Content language** to switch between translations. Each option shows how many localized fields have content. The editor keeps unsaved changes when you switch languages. A missing translation can show the default-language source as a hint. Saving or publishing applies to the whole document. Each version preserves all translations, and restoring a version restores the entire document. Slugs derived from a translated field use the default-language value.
+
+Xenon stores translation maps in the existing JSON document. When you mark a previously shared field as localized, its existing value becomes the default-language translation on read and is normalized on the next write. A legacy JSON object whose keys are all configured locale codes already has the shape of a translation map.
+
+To validate map-form imports outside the Local API, pass the same localization configuration to `validateCollectionData(collection, input, { mode: "create", localization })` or `validateGlobalData`. The corresponding schema builders accept the same options.
+
+Collection write hooks receive the merged document data in map form. Field write hooks run on individual translation values and include the slot’s locale code in the field path. Hook arguments also expose the operation’s `locale` and `fallbackLocale`. Read hooks see the requested language, or the maps for an explicit `locale: "all"` read.
+
+## Change the admin language
+
+Content languages and the admin interface language are independent. Override individual English messages or supply translations for another interface language under `admin.translations`. Each message keeps its named placeholders, such as `{label}`, so you can reorder them.
+
+```ts
+defineConfig({
+  collections: [posts],
+  localization: { locales: ["en", "fr"], defaultLocale: "en" },
+  admin: {
+    translations: {
+      en: { "common.overview": "Dashboard" },
+      fr: {
+        "common.overview": "Tableau de bord",
+        "common.saveDraft": "Enregistrer le brouillon",
+        "language.progress": "{label} · {complete}/{total} champs traduits",
+      },
+    },
+  },
+});
+```
+
+Editors choose the interface language on the sign-in screen or in **Settings → Appearance**. The browser remembers their choice. Missing messages use the English dictionary, including configured English overrides. Import `englishAdminMessages` and the `AdminMessageKey` type from `xenon-cms` for the full list of keys. Components inside the admin can call `const t = useTranslation()` from `xenon-cms/client` and render `t("common.overview")`.

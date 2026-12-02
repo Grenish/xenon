@@ -2,8 +2,10 @@
  * Core type definitions + the type-level inference engine.
  * Everything here is erased at runtime — no imports with side effects.
  */
+import type { LocaleResult } from "./localized-types";
 import type { DatabaseAdapter, PresenceStore, StorageAdapter, Where, WhereOperators } from "../adapters/types";
 import type { AnyGlobal } from "./global";
+import type { XenonPlugin } from "./plugins";
 import type { AnyCollectionHooks, CollectionHooks, FieldHooks } from "./hooks";
 
 /* -------------------------------------------------------------------------- */
@@ -135,6 +137,18 @@ export type FieldCondition = {
   or?: FieldCondition[];
 } & { [field: string]: WhereOperators | FieldCondition[] | undefined };
 
+export type AiTask = "summarize" | "translate" | "alt-text";
+
+export interface FieldAiOptions {
+  /** Which AI tasks are enabled on this field. Defaults to `["summarize", "translate"]` (plus `"alt-text"` on upload image text/textarea fields). */
+  tasks?: readonly AiTask[];
+  /**
+   * Optional sibling field name (or dotted top-level path) to read source text from when invoking AI actions
+   * (e.g. `summarize` on an `excerpt` field reading from `body`). Defaults to the field's own current value.
+   */
+  sourceField?: string;
+}
+
 export interface FieldAdminOptions {
   description?: string;
   hidden?: boolean;
@@ -143,6 +157,20 @@ export interface FieldAdminOptions {
   placeholder?: string;
   /** Show this field only when sibling data matches. See `FieldCondition`. */
   condition?: FieldCondition;
+  /**
+   * A custom input registered on the client under this key (#27), e.g. `"color-picker"`:
+   * `<AdminPage components={{ "color-picker": ColorPicker }} />` in Next.js, `mountAdmin({ components })`
+   * for the mounted admin. Unknown keys fall back to the built-in input.
+   */
+  component?: string;
+  /** Opt-in in-editor AI field actions (#28). Requires `config.ai` to be configured. */
+  ai?: boolean | readonly AiTask[] | FieldAiOptions;
+  /**
+   * Relation fields: offer "Create …" in the picker, which creates a document in the target collection
+   * from the typed name and selects it. Enabled by default when the target can be created from
+   * its text title field alone. Set `false` to only pick existing documents.
+   */
+  allowCreate?: boolean;
 }
 
 export interface FieldValidateContext {
@@ -154,6 +182,7 @@ export interface FieldValidateContext {
 export type FieldValidateFn<V> = (value: V, ctx: FieldValidateContext) => true | string;
 
 export interface BaseFieldOptions<V> {
+  localized?: boolean;
   label?: string;
   required?: boolean;
   defaultValue?: V;
@@ -222,6 +251,7 @@ export interface JsonFieldOptions extends BaseFieldOptions<unknown> {
 
 /** Options shared by `group`, `array` and `blocks`: they hold nested fields, so no `defaultValue` on the container. */
 interface ContainerFieldOptions<V> {
+  localized?: boolean;
   label?: string;
   admin?: FieldAdminOptions;
   validate?: FieldValidateFn<V>;
@@ -537,8 +567,15 @@ export interface CollectionConfig<
   admin?: CollectionAdminOptions<Fs, CollectionHookDoc<Fs, Up>>;
   access?: CollectionAccess;
   /** Lifecycle hooks (see `CollectionHooks`). Server-only. */
-  hooks?: CollectionHooks<CollectionHookData<Fs, Up>, CollectionHookDoc<Fs, Up>>;
+  hooks?: SchemaCollectionHooks<Fs, Up>;
 }
+
+/** Write hooks receive translation maps, while read and delete hooks receive the requested view. */
+export type SchemaCollectionHooks<Fs extends FieldsMap, Up> = CollectionHooks<
+  LocaleResult<unknown, { fields: Fs }, CollectionHookData<Fs, Up>, "all">,
+  LocaleResult<unknown, { fields: Fs }, CollectionHookDoc<Fs, Up>, "all">,
+  LocaleResult<unknown, { fields: Fs }, CollectionHookDoc<Fs, Up>, string>
+>;
 
 /** Field data that collection hooks see for fields `Fs` (plus upload metadata on upload collections). */
 export type CollectionHookData<Fs extends FieldsMap, Up> = InferCollectionData<{ slug: string; fields: Fs; upload: Up & (boolean | UploadOptions) }>;
@@ -661,6 +698,108 @@ export interface XenonRoleOptions {
   description?: string;
 }
 
+/** `config.admin`: where the admin is mounted, and white-label branding (#27). */
+export interface XenonAdminOptions {
+  /** URL path of the admin. Default `"/admin"`. */
+  path?: string;
+  /** Your product name: replaces "Xenon" in the sidebar, the sign-in screen and the browser tab. */
+  title?: string;
+  /**
+   * Your logo, replacing the Xenon mark: an image URL (or path under your public folder), or
+   * `{ light, dark }` for a version that reads on the dark theme. Square-ish images work best.
+   */
+  logo?: string | { light: string; dark?: string };
+  /** Favicon URL for the admin's browser tab. */
+  icon?: string;
+  /**
+   * Admin UI strings (#26): override English (`{ en: { "common.save": "Store" } }`) or add languages
+   * (`{ fr: { … } }`). Keys are `AdminMessageKey`s; missing keys fall back to English.
+   */
+  translations?: Record<string, Record<string, string>>;
+}
+
+export interface OpenApiServer {
+  url: string;
+  description?: string;
+}
+
+export interface XenonOpenApiConfig {
+  /**
+   * Expose `{api}/_openapi.json` without authentication.
+   * Defaults to `false` (requires an authenticated user or API key) because the spec lists every collection and field.
+   */
+  public?: boolean;
+  /** OpenAPI `info.title`. Defaults to `"XenonCMS API"`. */
+  title?: string;
+  /** OpenAPI `info.version`. Defaults to the installed `xenon-cms` version. */
+  version?: string;
+  /** Optional OpenAPI `info.description`. */
+  description?: string;
+  /** Optional OpenAPI `servers` list. Defaults to `[{ url: config.api.path }]`. */
+  servers?: readonly OpenApiServer[];
+}
+
+export interface AiFieldInfo {
+  /** Field name (last segment of `path`, e.g. `"summary"`, `"alt"`). */
+  name: string;
+  /** Dotted schema path (e.g. `"seo.description"`, `"alt"`). */
+  path: string;
+  /** Xenon field type (e.g. `"text"`, `"textarea"`, `"richText"`). */
+  type: FieldType;
+  /** Human-readable label of the field. */
+  label: string;
+  description?: string;
+  maxLength?: number;
+}
+
+export interface AiImageContext {
+  /** Storage URL of the upload asset. */
+  url: string;
+  mimeType: string;
+  filename: string;
+  width?: number | null;
+  height?: number | null;
+}
+
+export interface AiGenerateContext {
+  /** Requested AI action task. */
+  task: AiTask;
+  /** Plain-text input (current field value, or `sourceField` value when configured). */
+  input: string;
+  /** Metadata about the target field being filled. */
+  field: AiFieldInfo;
+  /** Collection or global slug. */
+  collection: string;
+  kind: "collection" | "global";
+  /** Document ID when editing an existing document (`undefined` on unsaved new documents). */
+  documentId?: string;
+  /** Working document data (unreadable fields stripped for the calling user). */
+  document: Record<string, unknown>;
+  /** Target language or locale (for `"translate"`, ready for #26 configured locales). */
+  locale?: string;
+  /** Upload image metadata when `task === "alt-text"` on an upload image document. */
+  image?: AiImageContext;
+  /** Authenticated admin user who triggered the action. */
+  user: XenonUser;
+}
+
+export interface AiAccessContext {
+  user: XenonUser;
+  collection: string;
+  kind: "collection" | "global";
+  task: AiTask;
+  field: string;
+}
+
+export interface XenonAiConfig {
+  /** Bring-your-own text generation function (OpenAI, Anthropic, Gemini, Ollama, etc.). Zero AI SDK dependency in Xenon. */
+  generate: (ctx: AiGenerateContext) => Promise<string> | string;
+  /** Globally permitted AI tasks. Defaults to `["summarize", "translate", "alt-text"]`. */
+  tasks?: readonly AiTask[];
+  /** Optional access check controlling who may invoke AI field actions (runs after document & field write access checks). */
+  access?: (ctx: AiAccessContext) => boolean | Promise<boolean>;
+}
+
 export interface XenonConfigInput<
   Cs extends readonly AnyCollection[] = readonly AnyCollection[],
   Gs extends readonly AnyGlobal[] = readonly AnyGlobal[],
@@ -670,7 +809,8 @@ export interface XenonConfigInput<
   db?: DatabaseAdapter;
   storage?: StorageAdapter;
   auth?: XenonAuthConfig;
-  admin?: { path?: string };
+  localization?: import("./localization").LocalizationConfig;
+  admin?: XenonAdminOptions;
   api?: { path?: string };
   /**
    * Live presence and soft locks in the admin. Default: kept in server memory (no database
@@ -690,6 +830,15 @@ export interface XenonConfigInput<
   auditLog?: boolean | XenonAuditLogConfig;
   /** Optional Streamable HTTP MCP server mounted at `{api}/{mcp.path}` (via `mcpServer()` from `xenon-cms/mcp`). */
   mcp?: McpPlugin;
+  /**
+   * Config-transform plugins (#27), e.g. `plugins: [seo({ collections: ["posts"] }), redirects()]`.
+   * Applied in order by `defineConfig`, before validation.
+   */
+  plugins?: readonly XenonPlugin[];
+  /** OpenAPI 3.1 spec mounted at `GET {api}/_openapi.json` (#28). Authenticated by default; pass `{ public: true }` to expose publicly or `false` to disable. */
+  openapi?: false | XenonOpenApiConfig;
+  /** Optional bring-your-own AI field action provider (#28). Nothing runs in the admin without this. */
+  ai?: XenonAiConfig;
 }
 
 export interface XenonConfig<
@@ -697,7 +846,7 @@ export interface XenonConfig<
   Gs extends readonly AnyGlobal[] = readonly AnyGlobal[],
 > extends XenonConfigInput<Cs, Gs> {
   globals: Gs;
-  admin: { path: string };
+  admin: XenonAdminOptions & { path: string };
   api: { path: string };
 }
 

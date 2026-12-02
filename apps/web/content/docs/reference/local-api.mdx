@@ -26,7 +26,7 @@ Queries multiple documents in a collection.
 ```ts
 const result = await xenon.find({
   collection: "posts",
-  where: { category: { equals: "news" } },
+  where: { category: { equals: categoryId } }, // ID of the related category
   sort: "-createdAt",
   limit: 10,
   page: 1,

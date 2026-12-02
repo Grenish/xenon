@@ -143,6 +143,7 @@ export function applySelect(
   select: RuntimeSelect,
   populate?: RuntimePopulate,
   isRoot = true,
+  rawFields?: FieldsMap,
 ): AnyDoc {
   const out: AnyDoc = {};
   if (isRoot && Object.hasOwn(doc, "id")) out.id = doc.id;
@@ -159,9 +160,14 @@ export function applySelect(
       out[key] = doc[key];
     } else if (isPlainObject(selVal)) {
       const value = doc[key];
-      out[key] = isPlainObject(value)
-        ? applySelect(value, selVal as RuntimeSelect, isPlainObject(popVal) ? (popVal as RuntimePopulate) : undefined, false)
-        : value;
+      const field = rawFields?.[key];
+      const children = field?.type === "group" ? field.fields : undefined;
+      const project = (v: unknown) => isPlainObject(v)
+        ? applySelect(v, selVal as RuntimeSelect, isPlainObject(popVal) ? popVal as RuntimePopulate : undefined, false, children)
+        : v;
+      out[key] = field?.localized && isPlainObject(value)
+        ? Object.fromEntries(Object.entries(value).map(([code, translation]) => [code, project(translation)]))
+        : project(value);
     } else if (popVal !== undefined) {
       out[key] = doc[key];
     }
@@ -297,6 +303,7 @@ interface DeferredSelect {
   parent: AnyDoc;
   key: string;
   isMany: boolean;
+  rawFields?: FieldsMap;
   select: RuntimeSelect;
   populate?: RuntimePopulate;
 }
@@ -307,12 +314,13 @@ function collectIdsFromContainers(
   spec: RuntimePopulate,
   recordCache: Map<string, Map<string, DocumentRecord | null>>,
   needed: Map<string, Set<string>>,
+  raw: boolean,
 ): void {
   const map = fields as Record<string, Field>;
   for (const [key, entry] of Object.entries(spec)) {
     if (entry === undefined) continue;
     const field = map[key];
-    if (!field) continue;
+    if (!field || (raw && field.localized)) continue;
 
     if (field.type === "relation" || field.type === "media") {
       const targetSlug = field.relationTo;
@@ -347,7 +355,7 @@ function collectIdsFromContainers(
       for (const item of items) {
         if (isPlainObject(item[key])) nested.push(item[key] as AnyDoc);
       }
-      if (nested.length) collectIdsFromContainers(field.fields, nested, entry as RuntimePopulate, recordCache, needed);
+      if (nested.length) collectIdsFromContainers(field.fields, nested, entry as RuntimePopulate, recordCache, needed, raw);
       continue;
     }
 
@@ -359,7 +367,7 @@ function collectIdsFromContainers(
           if (isPlainObject(row)) rows.push(row);
         }
       }
-      if (rows.length) collectIdsFromContainers(field.fields, rows, entry as RuntimePopulate, recordCache, needed);
+      if (rows.length) collectIdsFromContainers(field.fields, rows, entry as RuntimePopulate, recordCache, needed, raw);
       continue;
     }
 
@@ -383,7 +391,7 @@ function collectIdsFromContainers(
         const block = bySlug.get(blockSlug);
         const blockSpec = (entry as Record<string, unknown>)[blockSlug];
         if (block && isPlainObject(blockSpec)) {
-          collectIdsFromContainers(block.fields, blockRows, blockSpec as RuntimePopulate, recordCache, needed);
+          collectIdsFromContainers(block.fields, blockRows, blockSpec as RuntimePopulate, recordCache, needed, raw);
         }
       }
     }
@@ -400,12 +408,13 @@ function applyResolvedToContainers(
   draft: boolean,
   nextLevel: PopulateGroup[],
   deferredSelects: DeferredSelect[],
+  raw: boolean,
 ): void {
   const map = fields as Record<string, Field>;
   for (const [key, entry] of Object.entries(spec)) {
     if (entry === undefined) continue;
     const field = map[key];
-    if (!field) continue;
+    if (!field || (raw && field.localized)) continue;
 
     if (field.type === "relation" || field.type === "media") {
       const target = getCollection(field.relationTo);
@@ -434,7 +443,7 @@ function applyResolvedToContainers(
           }
           item[key] = resolved;
           if (subSelect) {
-            deferredSelects.push({ parent: item, key, isMany: true, select: subSelect, populate: subPopulate });
+            deferredSelects.push({ parent: item, key, isMany: true, select: subSelect, populate: subPopulate, rawFields: raw ? target.fields : undefined });
           }
         } else if (typeof value === "string") {
           const rec = cache?.get(value);
@@ -443,7 +452,7 @@ function applyResolvedToContainers(
           if (doc) {
             populatedTargets.push(doc);
             if (subSelect) {
-              deferredSelects.push({ parent: item, key, isMany: false, select: subSelect, populate: subPopulate });
+              deferredSelects.push({ parent: item, key, isMany: false, select: subSelect, populate: subPopulate, rawFields: raw ? target.fields : undefined });
             }
           }
         }
@@ -471,6 +480,7 @@ function applyResolvedToContainers(
           draft,
           nextLevel,
           deferredSelects,
+          raw,
         );
       }
       continue;
@@ -495,6 +505,7 @@ function applyResolvedToContainers(
           draft,
           nextLevel,
           deferredSelects,
+          raw,
         );
       }
       continue;
@@ -530,6 +541,7 @@ function applyResolvedToContainers(
             draft,
             nextLevel,
             deferredSelects,
+            raw,
           );
         }
       }
@@ -556,15 +568,18 @@ export async function populateDocs(args: {
   afterRead?: (collection: AnyCollection, doc: AnyDoc) => Promise<AnyDoc>;
   /** Row-level read access filters per target collection; non-matching documents read as missing. */
   filters?: Map<string, Where>;
+  rawLocales?: boolean;
+  localization?: (target: AnyCollection) => import("../adapters/locale-query").LocaleQuery | undefined;
 }): Promise<void> {
   if (!args.docs.length) return;
   const recordCache = new Map<string, Map<string, DocumentRecord | null>>();
+  const raw = args.rawLocales === true;
   const source = args.draft ? "draft" : "published";
 
   async function processLevel(groups: PopulateGroup[]): Promise<void> {
     const needed = new Map<string, Set<string>>();
     for (const group of groups) {
-      collectIdsFromContainers(group.fields, group.items, group.spec, recordCache, needed);
+      collectIdsFromContainers(group.fields, group.items, group.spec, recordCache, needed, raw);
     }
 
     if (needed.size > 0) {
@@ -581,6 +596,7 @@ export async function populateDocs(args: {
             const chunk = ids.slice(offset, offset + BATCH_CHUNK_SIZE);
             const { docs } = await args.db.find({
               collection: targetSlug,
+              localization: args.localization?.(args.getCollection(targetSlug)!),
               source,
               where: args.filters?.has(targetSlug)
                 ? { and: [{ id: { in: chunk } }, args.filters.get(targetSlug)!] }
@@ -615,6 +631,7 @@ export async function populateDocs(args: {
         args.draft,
         nextLevel,
         deferredSelects,
+        raw,
       );
     }
 
@@ -630,10 +647,10 @@ export async function populateDocs(args: {
       const value = deferred.parent[deferred.key];
       if (deferred.isMany && Array.isArray(value)) {
         deferred.parent[deferred.key] = (value as AnyDoc[]).map((d) =>
-          applySelect(d, deferred.select, deferred.populate, true),
+          applySelect(d, deferred.select, deferred.populate, true, deferred.rawFields),
         );
       } else if (isPlainObject(value)) {
-        deferred.parent[deferred.key] = applySelect(value, deferred.select, deferred.populate, true);
+        deferred.parent[deferred.key] = applySelect(value, deferred.select, deferred.populate, true, deferred.rawFields);
       }
     }
   }

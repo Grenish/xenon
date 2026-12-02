@@ -1,0 +1,53 @@
+---
+title: Starter Templates & Deploy
+description: Scaffold a XenonCMS project for Next.js, Astro, TanStack Start, React Router v7, SvelteKit, or Hono and deploy in one click.
+---
+
+## Starter templates
+
+`create-xenon-app` scaffolds ready-to-run projects across six full-stack TypeScript frameworks with zero-config PGlite or PostgreSQL, Local API, REST API, OpenAPI 3.1, and the Admin UI pre-wired:
+
+| Template | Command | Adapter |
+| --- | --- | --- |
+| **Next.js (App Router)** | `npm create xenon-app@latest my-site -- --template next` | `xenon-cms/next` (RSC `AdminPage`) |
+| **Astro** | `npm create xenon-app@latest my-site -- --template astro` | `xenon-cms/astro` (Mounted SPA, zero host React) |
+| **TanStack Start** | `npm create xenon-app@latest my-site -- --template tanstack-start` | `xenon-cms/tanstack-start` (Mounted SPA) |
+| **React Router v7** | `npm create xenon-app@latest my-site -- --template react-router` | `xenon-cms/react-router` (Mounted SPA) |
+| **SvelteKit** | `npm create xenon-app@latest my-site -- --template sveltekit` | `xenon-cms/http` (`hooks.server.ts`) |
+| **Hono (Node / Bun)** | `npm create xenon-app@latest my-site -- --template hono` | `xenon-cms/http` (Standalone Web Fetch server) |
+
+Pass `--db postgres` to configure PostgreSQL (`postgresAdapter`) from the start, or omit it for embedded PGlite with zero database setup.
+
+## One-click deploy
+
+All production deployments need three environment variables (plus S3/R2 storage variables if you accept media uploads on serverless platforms):
+
+- `DATABASE_URL` — PostgreSQL connection string (Neon, Supabase, Railway Postgres, RDS, or self-hosted)
+- `XENON_SECRET` — random 32+ byte secret (`openssl rand -hex 32`)
+- `XENON_URL` — public origin of your deployed site (e.g. `https://cms.example.com`)
+
+### Vercel
+
+[Deploy with Vercel →](https://vercel.com/new/clone?repository-url=https%3A%2F%2Fgithub.com%2FGrenish%2Fxenon&root-directory=apps%2Fplayground&env=DATABASE_URL,XENON_SECRET,XENON_URL&project-name=xenon-cms)
+
+Works out of the box with the Next.js, Astro, TanStack Start, React Router v7, and SvelteKit templates. Add Neon or Vercel Postgres and an S3/R2 bucket (`s3StorageAdapter`).
+
+### Railway
+
+[Deploy on Railway →](https://railway.com/new/template?referralCode=xenon&repo=https%3A%2F%2Fgithub.com%2FGrenish%2Fxenon)
+
+Ideal for Node/Bun hosts (Next.js, Hono, Astro Node, React Router Serve, SvelteKit Node) paired with Railway's managed PostgreSQL plugin and persistent volume or S3 storage.
+
+### Render
+
+[Deploy to Render →](https://render.com/deploy?repo=https://github.com/Grenish/xenon)
+
+Connect a Render Web Service to a Render PostgreSQL database and set `DATABASE_URL`, `XENON_SECRET`, and `XENON_URL`.
+
+### Cloudflare Workers
+
+Use `createXenonWorker` from `xenon-cms/cloudflare` with Hyperdrive / Neon Postgres and R2 object storage. See the [Cloudflare Workers guide](/docs/frameworks/cloudflare-workers) for the complete `wrangler.jsonc` recipe.
+
+### Docker / Fly.io
+
+Any Node or Bun starter runs cleanly behind a standard multi-stage container; see the [Deploying guide](/docs/guides/deploying) for production checklists, cron setup, and caching headers.

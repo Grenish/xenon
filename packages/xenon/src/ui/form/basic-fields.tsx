@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslation } from "../admin/language";
 import { useLayoutEffect, useRef } from "react";
 import { Input } from "../components/input";
 import { Textarea } from "../components/textarea";
@@ -52,6 +53,7 @@ export function BooleanField(props: FieldInputProps) {
 }
 
 export function SelectField(props: FieldInputProps) {
+  const tr = useTranslation();
   const options = props.field.options ?? [];
   const disabled = props.disabled || props.field.admin.readOnly;
   if (props.field.hasMany) return <ToggleGroup multiple disabled={disabled} value={Array.isArray(props.value) ? props.value as string[] : []}
@@ -59,7 +61,7 @@ export function SelectField(props: FieldInputProps) {
     className="xe:w-full xe:flex-wrap xe:justify-start" onValueChange={(values) => props.onChange(values)}>
     {options.map((item) => <ToggleGroupItem key={item.value} value={item.value} variant="outline">{item.label}</ToggleGroupItem>)}
   </ToggleGroup>;
-  const items = [{ value: null, label: props.field.admin.placeholder ?? "Choose an option" }, ...options];
+  const items = [{ value: null, label: props.field.admin.placeholder ?? tr("basicFields.chooseAnOption") }, ...options];
   return <Select items={items} disabled={disabled} value={typeof props.value === "string" ? props.value : null} onValueChange={(value) => props.onChange(value)}>
     <SelectTrigger {...controlProps(props)} className="xe:w-full"><SelectValue /></SelectTrigger>
     <SelectContent alignItemWithTrigger={false}><SelectGroup>{items.map((item) => <SelectItem key={item.value ?? "empty"} value={item.value}>{item.label}</SelectItem>)}</SelectGroup></SelectContent>

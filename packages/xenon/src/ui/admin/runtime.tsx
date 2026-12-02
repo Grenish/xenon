@@ -1,4 +1,5 @@
 "use client";
+import { useAdminLanguage } from "./language";
 import type { RoleOption } from "../../core/roles";
 import { createContext, type ReactNode, useCallback, useContext, useMemo } from "react";
 import type { AdminActionInput, AdminActionResult } from "../../http/admin-action";
@@ -191,11 +192,13 @@ function toHttpError(status: number, json: HttpErrorPayload | null, fallback = "
 /** Builds the `AdminServices` used by feature components from the runtime. */
 export function useServices(): AdminServices {
   const { run, apiPath, presignedUploads } = useAdminRuntime();
+  const { localization, t: tr } = useAdminLanguage();
   const router = useAdminRouter();
   return useMemo<AdminServices>(
     () => ({
       // Autosaves don't refresh server-rendered views (they'd re-render every few seconds while typing).
       save: (input) => run<AdminDoc>({ type: "doc.save", ...input }, { refresh: !input.autosave }),
+      quickCreate: (input) => run<AdminDoc | null>({ type: "doc.save", collection: input.collection, data: input.data, draft: false }),
       unpublish: (input) => run<AdminDoc>({ type: "doc.unpublish", ...input }, { refresh: true }),
       versions: (input) => run<AdminVersionPage>({ type: "doc.versions", ...input }),
       restoreVersion: (input) => run<AdminDoc>({ type: "doc.restoreVersion", ...input }, { refresh: true }),
@@ -210,8 +213,10 @@ export function useServices(): AdminServices {
       getGlobal: (input) => run<AdminDoc | null>({ type: "global.get", ...input }),
       unpublishGlobal: (input) => run<AdminDoc>({ type: "global.unpublish", ...input }, { refresh: true }),
       previewUrl: (input) => run<PreviewInfo | null>({ type: "preview.url", ...input }),
+      aiGenerate: (input) => run<{ text: string }>({ type: "ai.generate", ...input }),
       async upload({ collection, id, file, data, expectedUpdatedAt, onProgress }) {
         const base = `${apiPath.replace(/\/+$/, "")}/${encodeURIComponent(collection)}`;
+        const localeQuery = localization ? "?locale=all" : "";
         const ifMatch = id && expectedUpdatedAt ? { "if-match": `"${expectedUpdatedAt}"` } : undefined;
         let savedId: string | undefined;
 
@@ -269,7 +274,7 @@ export function useServices(): AdminServices {
               ok: false,
               error: {
                 code: "UPLOAD_FAILED",
-                message: "Direct upload to storage failed. Check your connection or storage CORS configuration and try again.",
+                message: tr("runtime.directUploadToStorageFailedCheckYourConnectionOrStorageCors"),
               },
             };
           }
@@ -278,7 +283,7 @@ export function useServices(): AdminServices {
               ok: false,
               error: {
                 code: String(putRes.status),
-                message: `Direct upload to storage failed (${putRes.status}).`,
+                message: tr("runtime.directUploadToStorageFailed", { status: putRes.status }),
               },
             };
           }
@@ -287,7 +292,7 @@ export function useServices(): AdminServices {
           // 3. Complete the upload (server runs HEAD + Range GET security/dimension verification before saving).
           let completeRes: Response;
           try {
-            completeRes = await fetch(`${base}/_complete`, {
+            completeRes = await fetch(`${base}/_complete${localeQuery}`, {
               method: "POST",
               headers: { "content-type": "application/json", ...ifMatch },
               body: JSON.stringify({
@@ -315,7 +320,7 @@ export function useServices(): AdminServices {
           onProgress?.(50);
           let res: Response;
           try {
-            res = await fetch(`${base}${id ? `/${encodeURIComponent(id)}` : ""}`, {
+            res = await fetch(`${base}${id ? `/${encodeURIComponent(id)}` : ""}${localeQuery}`, {
               method: id ? "PATCH" : "POST",
               body,
               headers: ifMatch,
@@ -338,6 +343,6 @@ export function useServices(): AdminServices {
         return doc;
       },
     }),
-    [run, apiPath, presignedUploads, router],
+    [run, apiPath, presignedUploads, router, localization, tr],
   );
 }

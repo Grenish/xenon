@@ -18,8 +18,14 @@ export interface CreateAdminHandlerOptions<Cfg extends XenonConfig = XenonConfig
   basePath?: string;
   /** Public URL of the Xenon HTTP handler (`createHandler`). Defaults to `config.api.path`. */
   apiPath?: string;
-  /** Document `<title>`. Default `"Xenon"`. */
+  /** Document `<title>`. Default: `config.admin.title`, else `"Xenon"`. */
   title?: string;
+  /**
+   * URL of your own admin script (#27), built from an entry that calls `mountAdmin({ components })`
+   * from `xenon-cms/admin-app`. Served instead of the prebuilt script; must be same-origin under the
+   * default Content-Security-Policy. The prebuilt stylesheet is still used.
+   */
+  clientScript?: string;
   /**
    * `Content-Security-Policy` header for the HTML shell. `false` sends none. The default allows only same-origin
    * scripts (no inline script runs), and images, uploads and preview frames over http(s).
@@ -83,8 +89,9 @@ function normalizePrefix(path: string): string {
   return trimmed.startsWith("/") ? trimmed : `/${trimmed}`;
 }
 
-function renderShell(options: { title: string; assetBase: string; bundle: AdminAssetBundle; apiPath: string; data: AdminRouteData }): string {
-  const { title, assetBase, bundle, apiPath, data } = options;
+function renderShell(options: { title: string; icon?: string; clientScript?: string; assetBase: string; bundle: AdminAssetBundle; apiPath: string; data: AdminRouteData }): string {
+  const { title, icon, clientScript, assetBase, bundle, apiPath, data } = options;
+  const script = clientScript ?? `${assetBase}/${bundle.script}`;
   const theme = data.kind !== "redirect" && data.shell ? data.shell.theme : "system";
   return `<!doctype html>
 <html lang="en" data-xenon-theme="${escapeHtml(theme)}">
@@ -93,9 +100,9 @@ function renderShell(options: { title: string; assetBase: string; bundle: AdminA
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow">
 <meta name="referrer" content="same-origin">
-<title>${escapeHtml(title)}</title>
+<title>${escapeHtml(title)}</title>${icon ? `\n<link rel="icon" href="${escapeHtml(icon)}">` : ""}
 <link rel="stylesheet" href="${escapeHtml(`${assetBase}/${bundle.style}`)}">
-<script type="module" src="${escapeHtml(`${assetBase}/${bundle.script}`)}"></script>
+<script type="module" src="${escapeHtml(script)}"></script>
 </head>
 <body>
 <div id="${ROOT_ELEMENT_ID}"></div>
@@ -209,7 +216,7 @@ export function createAdminHandler<Cfg extends XenonConfig>(
   const basePath = options.basePath ?? config.admin.path;
   const publicBase = normalizePrefix(config.admin.path);
   const apiPath = normalizePrefix(options.apiPath ?? config.api.path);
-  const title = options.title ?? "Xenon";
+  const title = options.title ?? config.admin.title ?? "Xenon";
   const csp = options.contentSecurityPolicy ?? DEFAULT_ADMIN_CSP;
   const assets = options.assets;
   const getBundle = (): Promise<AdminAssetBundle> =>
@@ -254,7 +261,7 @@ export function createAdminHandler<Cfg extends XenonConfig>(
     const status = data.kind === "not-found" ? 404 : 200;
     if (request.method === "HEAD") return new Response(null, { status, headers });
     const bundle = await getBundle();
-    const html = renderShell({ title, assetBase: `${publicBase}/${ASSET_SEGMENT}`, bundle, apiPath, data });
+    const html = renderShell({ title, icon: config.admin.icon, clientScript: options.clientScript, assetBase: `${publicBase}/${ASSET_SEGMENT}`, bundle, apiPath, data });
     return new Response(html, { status, headers });
   };
 }

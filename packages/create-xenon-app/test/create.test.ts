@@ -116,6 +116,7 @@ describe("create-xenon-app", () => {
     expect(readFileSync(join(target, "src/app/page.tsx"), "utf8")).toContain("getXenon(config).find");
     const home = readFileSync(join(target, "src/app/page.tsx"), "utf8");
     expect(home).toContain("<code>src/app/page.tsx</code>");
+    expect(home).toContain("post.category?.title");
     expect(home).toContain("await connection()"); // rendered per request, not frozen at build time
     expect(readFileSync(join(target, "src/lib/site.tsx"), "utf8")).toContain("https://xenon.grenishrai.pro/docs");
   });
@@ -178,5 +179,41 @@ describe("create-xenon-app", () => {
     expect(res.stdout).not.toContain("\u001B[");
     expect(existsSync(join(base, "demo-site/src/xenon.config.ts"))).toBe(true);
     expect(existsSync(join(base, "demo-site/package.json"))).toBe(true);
+  });
+
+  test("scaffolds cross-framework starter templates (astro, tanstack-start, react-router, sveltekit, hono) and aliases", async () => {
+    const base = makeTempDir();
+    const cases: { input: string; expectedId: string; expectedFile: string; expectedAdapter: string }[] = [
+      { input: "astro", expectedId: "astro", expectedFile: "src/pages/api/xenon/[...path].ts", expectedAdapter: "xenon-cms/astro" },
+      { input: "tanstack", expectedId: "tanstack-start", expectedFile: "src/routes/api/xenon/$.ts", expectedAdapter: "xenon-cms/tanstack-start" },
+      { input: "remix", expectedId: "react-router", expectedFile: "app/routes/api.xenon.ts", expectedAdapter: "xenon-cms/react-router" },
+      { input: "svelte", expectedId: "sveltekit", expectedFile: "src/hooks.server.ts", expectedAdapter: "xenon-cms/http" },
+      { input: "hono", expectedId: "hono", expectedFile: "src/server.ts", expectedAdapter: "xenon-cms/http" },
+    ];
+
+    for (const c of cases) {
+      const dirName = `app-${c.expectedId}`;
+      const res = await createXenonApp({
+        cwd: base,
+        targetDir: dirName,
+        template: c.input,
+        db: "postgres",
+        pm: "bun",
+        yes: true,
+        install: false,
+        log: () => {},
+      });
+      expect(res.template).toBe(c.expectedId);
+      expect(res.files).toContain(c.expectedFile);
+      const pkg = JSON.parse(readFileSync(join(base, dirName, "package.json"), "utf8")) as {
+        dependencies: Record<string, string>;
+      };
+      expect(pkg.dependencies["xenon-cms"]).toBe(XENON_VERSION_RANGE);
+      expect(pkg.dependencies.postgres).toBe("^4.1.1");
+      const allContent = res.files.map((f) => readFileSync(join(base, dirName, f), "utf8")).join("\n");
+      expect(allContent).toContain(c.expectedAdapter);
+      expect(allContent).toContain('category: relation({ relationTo: "categories"');
+      expect(allContent).toContain('tags: relation({ relationTo: "tags", hasMany: true');
+    }
   });
 });

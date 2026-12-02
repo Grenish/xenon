@@ -1,4 +1,5 @@
 "use client";
+import { useTranslation } from "./language";
 import { RiArrowLeftSLine, RiArrowRightSLine, RiRefreshLine } from "@remixicon/react";
 import { useState } from "react";
 import { toast } from "sonner";
@@ -11,18 +12,18 @@ import { cn } from "../lib/utils";
 import { useAdmin } from "../shared/admin-context";
 import { AdminLink as Link } from "../shared/router";
 import { type AdminAuditLogEntry, type AdminAuditLogPage, adminRoutes } from "../shared/services";
-import { formatDate, timeAgo } from "./format";
+import { useAdminDates } from "./format";
 import { useAdminRuntime } from "./runtime";
 
 const AUDIT_ACTIONS: { value: "" | AuditAction; label: string }[] = [
-  { value: "", label: "All actions" },
-  { value: "create", label: "Created" },
-  { value: "update", label: "Updated" },
-  { value: "publish", label: "Published" },
-  { value: "unpublish", label: "Unpublished" },
-  { value: "delete", label: "Deleted" },
-  { value: "restore", label: "Restored" },
-  { value: "purge", label: "Purged" },
+  { value: "", label: "auditLog.allActions" },
+  { value: "create", label: "common.created" },
+  { value: "update", label: "common.updated" },
+  { value: "publish", label: "common.published" },
+  { value: "unpublish", label: "common.unpublished" },
+  { value: "delete", label: "collectionList.deleted" },
+  { value: "restore", label: "auditLog.restored" },
+  { value: "purge", label: "auditLog.purged" },
 ];
 
 function actionBadgeClass(action: AuditAction): string {
@@ -51,6 +52,8 @@ function docLinkFor(basePath: string, entry: AdminAuditLogEntry): string | null 
 }
 
 export function AuditLogView({ initialPage }: { initialPage: AdminAuditLogPage | null }) {
+  const { formatDate, timeAgo } = useAdminDates();
+  const tr = useTranslation();
   const { basePath, collections } = useAdmin();
   const { run } = useAdminRuntime();
 
@@ -85,14 +88,14 @@ export function AuditLogView({ initialPage }: { initialPage: AdminAuditLogPage |
     <section className="xe:rounded-lg xe:border xe:border-border xe:bg-card">
       <header className="xe:flex xe:flex-wrap xe:items-start xe:justify-between xe:gap-4 xe:border-b xe:border-border xe:px-6 xe:py-5">
         <div className="xe:flex xe:flex-col xe:gap-1">
-          <h2 className="xe:text-[15px] xe:font-semibold">Audit log</h2>
+          <h2 className="xe:text-[15px] xe:font-semibold">{tr("auditLog.auditLog")}</h2>
           <p className="xe:text-sm xe:text-muted-foreground">
-            {pageData.totalDocs === 1 ? "1 recorded event" : `${pageData.totalDocs} recorded events`} across collections and globals.
+            {pageData.totalDocs === 1 ? tr("auditLog.1RecordedEvent") : tr("auditLog.recordedEvents", { totalDocs: pageData.totalDocs })} {tr("auditLog.acrossCollectionsAndGlobals")}
           </p>
         </div>
         <div className="xe:flex xe:flex-wrap xe:items-center xe:gap-2">
           <select
-            aria-label="Filter audit log by collection"
+            aria-label={tr("auditLog.filterAuditLogByCollection")}
             value={collectionFilter}
             onChange={(e) => {
               const next = e.target.value;
@@ -101,16 +104,16 @@ export function AuditLogView({ initialPage }: { initialPage: AdminAuditLogPage |
             }}
             className="xe:h-8 xe:rounded-md xe:border xe:border-input xe:bg-background xe:px-2.5 xe:text-xs"
           >
-            <option value="">All collections</option>
+            <option value="">{tr("auditLog.allCollections")}</option>
             {collections.map((c) => (
               <option key={c.slug} value={c.slug}>
                 {c.labels.plural}
               </option>
             ))}
-            <option value="_xenon_globals">Globals</option>
+            <option value="_xenon_globals">{tr("common.globals")}</option>
           </select>
           <select
-            aria-label="Filter audit log by action"
+            aria-label={tr("auditLog.filterAuditLogByAction")}
             value={actionFilter}
             onChange={(e) => {
               const next = e.target.value as "" | AuditAction;
@@ -121,18 +124,18 @@ export function AuditLogView({ initialPage }: { initialPage: AdminAuditLogPage |
           >
             {AUDIT_ACTIONS.map((a) => (
               <option key={a.value || "all"} value={a.value}>
-                {a.label}
+                {tr(a.label)}
               </option>
             ))}
           </select>
           <Input
-            aria-label="Filter by actor ID"
+            aria-label={tr("auditLog.filterByActorId")}
             value={actorIdFilter}
             onChange={(e) => setActorIdFilter(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === "Enter") void load({ page: 1 });
             }}
-            placeholder="Actor ID…"
+            placeholder={tr("auditLog.actorId")}
             className="xe:h-8 xe:w-36 xe:text-xs"
           />
           <Button
@@ -143,14 +146,14 @@ export function AuditLogView({ initialPage }: { initialPage: AdminAuditLogPage |
             disabled={loading}
           >
             {loading ? <Spinner /> : <RiRefreshLine data-icon="inline-start" />}
-            Refresh
+            {tr("common.refresh")}
           </Button>
         </div>
       </header>
 
       {pageData.docs.length === 0 ? (
         <div className="xe:px-6 xe:py-10 xe:text-center xe:text-sm xe:text-muted-foreground">
-          No audit entries match the current filters.
+          {tr("auditLog.noAuditEntriesMatchTheCurrentFilters")}
         </div>
       ) : (
         <div className="xe:divide-y xe:divide-border">
@@ -168,7 +171,7 @@ export function AuditLogView({ initialPage }: { initialPage: AdminAuditLogPage |
                       {entry.action}
                     </Badge>
                     <Badge variant="secondary" className="xe:font-mono xe:text-[11px]">
-                      {entry.collection === "_xenon_globals" ? "global" : entry.collection}
+                      {entry.collection === "_xenon_globals" ? tr("auditLog.global") : entry.collection}
                     </Badge>
                     {href ? (
                       <Link href={href} className="xe:truncate xe:text-sm xe:font-medium xe:underline-offset-4 xe:hover:underline">
@@ -182,14 +185,14 @@ export function AuditLogView({ initialPage }: { initialPage: AdminAuditLogPage |
                     <span>
                       {entry.actor
                         ? `${entry.actor.name || entry.actor.email || entry.actor.id} (${entry.actor.role})`
-                        : "System"}
+                        : tr("common.system")}
                     </span>
                     <span>·</span>
                     <span className="xe:uppercase xe:tracking-wide">{entry.source}</span>
                     {changedFields.length > 0 ? (
                       <>
                         <span>·</span>
-                        <span>Changed: {changedFields.join(", ")}</span>
+                        <span>{tr("auditLog.changed")} {changedFields.join(", ")}</span>
                       </>
                     ) : null}
                   </div>
@@ -206,7 +209,7 @@ export function AuditLogView({ initialPage }: { initialPage: AdminAuditLogPage |
       {pageData.totalPages > 1 ? (
         <footer className="xe:flex xe:items-center xe:justify-between xe:border-t xe:border-border xe:px-6 xe:py-3 xe:text-xs xe:text-muted-foreground">
           <span>
-            Page {pageData.page} of {pageData.totalPages}
+            {tr("common.page")} {pageData.page} {tr("common.of")} {pageData.totalPages}
           </span>
           <div className="xe:flex xe:gap-2">
             <Button
@@ -216,7 +219,7 @@ export function AuditLogView({ initialPage }: { initialPage: AdminAuditLogPage |
               disabled={!pageData.hasPrevPage || loading}
               onClick={() => void load({ page: pageData.page - 1 })}
             >
-              <RiArrowLeftSLine data-icon="inline-start" /> Previous
+              <RiArrowLeftSLine data-icon="inline-start" /> {tr("common.previous")}
             </Button>
             <Button
               type="button"
@@ -225,7 +228,7 @@ export function AuditLogView({ initialPage }: { initialPage: AdminAuditLogPage |
               disabled={!pageData.hasNextPage || loading}
               onClick={() => void load({ page: pageData.page + 1 })}
             >
-              Next <RiArrowRightSLine data-icon="inline-end" />
+              {tr("common.next")} <RiArrowRightSLine data-icon="inline-end" />
             </Button>
           </div>
         </footer>

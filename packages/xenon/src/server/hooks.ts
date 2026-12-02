@@ -1,6 +1,7 @@
 /**
  * Lifecycle hook runtime (#12). Order and semantics are documented on the types in `core/hooks.ts`.
  */
+import { optionalTranslation } from "../core/localization";
 import type { AnyCollection, Field, FieldsMap } from "../core/types";
 import type { HookBaseArgs, HookOperation, MaybeArray } from "../core/hooks";
 
@@ -72,7 +73,7 @@ async function walkFields(
   run: FieldHookRun,
 ): Promise<void> {
   for (const [key, field] of Object.entries(fields as Record<string, Field>)) {
-    if (!fieldStagesOf(field).has(stage)) continue;
+    if (!fieldStagesOf(field).has(stage) || (optionalTranslation(field) && sibling[key] == null)) continue;
     const at = [...path, key];
     const value = sibling[key];
     if (field.type === "group" && isRecord(value)) {

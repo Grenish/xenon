@@ -1,8 +1,18 @@
 import Link from "next/link";
 import { Suspense } from "react";
-import { notFound } from "next/navigation";
+import type { Metadata } from "next";
+import { notFound, permanentRedirect, redirect } from "next/navigation";
+import { seoMetadata } from "xenon-cms/plugins";
 import { RichText } from "xenon-cms/react";
-import { getMediaUrl, getPost, getPublishedPosts } from "@/lib-content";
+import { getMediaUrl, getPost, getPublishedPosts, getRedirect } from "@/lib-content";
+
+/** SEO title, description and social image from the post's `seo` group (seo() plugin). */
+export async function generateMetadata({ params }: { params: Promise<{ slug: string }> }): Promise<Metadata> {
+  const post = await getPost(decodeSlug((await params).slug));
+  if (!post) return {};
+  const image = await getMediaUrl(post.seo.image);
+  return seoMetadata(post, { siteName: "Xenon Playground", titleTemplate: "%s · Xenon Playground", fallbackTitle: post.title, fallbackDescription: post.excerpt, image: image?.url });
+}
 
 /**
  * Prerender every published post so the whole page is served from the cache. Posts published later
@@ -33,18 +43,25 @@ function decodeSlug(raw: string): string {
 async function Post({ params }: { params: Promise<{ slug: string }> }) {
   const { slug } = await params;
   const post = await getPost(decodeSlug(slug));
-  if (!post) notFound();
+  if (!post) {
+    // An old address? The redirects plugin's table may know where it went.
+    const hit = await getRedirect(`/posts/${slug}`);
+    if (hit) (hit.permanent ? permanentRedirect : redirect)(hit.destination);
+    notFound();
+  }
   const cover = await getMediaUrl(post.cover);
 
   return (
     <main className="mx-auto max-w-2xl px-6 py-20">
       <Link href="/" className="font-mono text-xs uppercase tracking-widest text-[var(--muted)] hover:underline">← All posts</Link>
       <p className="mt-10 font-mono text-xs uppercase tracking-wider text-[var(--muted)]">
-        {post.category}
-        {post.readingTime ? ` · ${post.readingTime} min read` : ""}
+        {[post.category?.title, post.readingTime ? `${post.readingTime} min read` : null].filter(Boolean).join(" · ")}
       </p>
-      <h1 className="mt-3 text-4xl font-semibold tracking-tight">{post.title}</h1>
+      <h1 className="mt-3 text-4xl font-semibold tracking-tight" style={post.accent ? { color: post.accent } : undefined}>{post.title}</h1>
       {post.excerpt && <p className="mt-4 text-lg text-[var(--muted)]">{post.excerpt}</p>}
+      {post.tags?.length ? <ul aria-label="Tags" className="mt-4 flex flex-wrap gap-x-3 text-sm text-[var(--muted)]">
+        {post.tags.map((tag) => <li key={tag.id}>{tag.title}</li>)}
+      </ul> : null}
       {cover && (
         // biome-ignore lint/performance/noImgElement: playground demo
         <img src={cover.url} alt={cover.alt} width={cover.width ?? undefined} height={cover.height ?? undefined} className="mt-10 w-full rounded-lg" />

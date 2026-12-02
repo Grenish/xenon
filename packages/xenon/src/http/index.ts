@@ -28,6 +28,7 @@ export {
   unpublishedChangesOnPage,
 } from "./admin-loader";
 export type { AdminRouteData, AdminShellPayload, LoadAdminDataOptions } from "./admin-loader";
+export type { AdminBranding, ClientLocalization } from "../ui/shared/client-config";
 export {
   actionErrorStatus,
   claimSetup,
@@ -76,6 +77,16 @@ export {
   WEBHOOK_SIGNATURE_HEADER,
 } from "../core/webhook-signature";
 export type { SignedWebhookPayload, VerifyWebhookSignatureOptions } from "../core/webhook-signature";
+export { buildListQueryParams, buildReadQueryParams, generateOpenApiSpec } from "../openapi";
+export type {
+  GenerateOpenApiOptions,
+  OpenApiDocument,
+  OpenApiOperation,
+  OpenApiParameter,
+  OpenApiPathItem,
+  OpenApiRequestBody,
+  OpenApiResponse,
+} from "../openapi";
 export type { ClientCollection, ClientField, ClientGlobal } from "../ui/shared/client-config";
 export type {
   AccountSession,

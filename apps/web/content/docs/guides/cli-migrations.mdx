@@ -1,0 +1,133 @@
+---
+title: Data & Migration CLI
+description: Export and import content bundles, run idempotent seeds, and backfill JSONB field renames or moves safely with the Xenon CLI.
+---
+
+## Overview
+
+The `xenon` CLI (`npx xenon-cms` / `bunx xenon-cms`) includes commands for backing up content, seeding environments, and evolving your JSONB document schema when you rename or move fields in `xenon.config.ts`.
+
+All commands automatically load `.env` / `.env.local` (without overriding existing environment variables) and auto-discover `xenon.config.ts` (`./xenon.config.ts`, `src/xenon.config.ts`, or `app/xenon.config.ts`). Pass `--config <path>` to target a specific config file.
+
+> **Runtime note:** Loading TypeScript `xenon.config.ts` directly works out of the box with Bun (`bunx xenon-cms ...`) and Node 22.6+.
+
+## Exporting data (`xenon export`)
+
+Export all collections and globals (including raw live `data`, unpublished `draftData`, slugs, status, and schedules) to a portable versioned JSON bundle:
+
+```bash
+# Write a full backup to backup.json
+bunx xenon-cms export --out backup.json
+
+# Export selected collections only, including soft-deleted trash rows
+bunx xenon-cms export --collections posts,media --include-trash --out posts-backup.json
+
+# Stream compact JSON to stdout
+bunx xenon-cms export --compact > backup.json
+```
+
+## Importing data (`xenon import`)
+
+Restore an export bundle into any Xenon database adapter (Postgres, PGlite, Drizzle, or Memory). Document IDs are preserved during import so all `media`, `relation`, and `richText` links remain intact without rewriting IDs.
+
+```bash
+# Upsert (default): updates matching IDs/slugs in-place and creates missing rows with original IDs
+bunx xenon-cms import backup.json
+
+# Preview counts without writing to the database
+bunx xenon-cms import backup.json --dry-run
+
+# Skip existing rows, or replace targeted collections cleanly
+bunx xenon-cms import backup.json --mode skip
+bunx xenon-cms import backup.json --mode replace --collections posts
+```
+
+## Seeding (`xenon seed`)
+
+Run either a TypeScript/JavaScript seed script or a declarative JSON fixture:
+
+```bash
+# Auto-discovers xenon.seed.ts / src/xenon.seed.ts / xenon.seed.json
+bunx xenon-cms seed
+
+# Or pass an explicit file path (optional --reset clears targeted collections first)
+bunx xenon-cms seed ./scripts/seed.ts
+bunx xenon-cms seed ./fixtures/demo.json --reset
+```
+
+### TypeScript seed script
+
+Export a `default` (or named `seed`) function receiving `{ xenon, config, db, reset, log }`:
+
+```ts title="xenon.seed.ts"
+import type { XenonInstance } from "xenon-cms/server";
+import type config from "./src/xenon.config";
+
+export default async function seed({ xenon }: { xenon: XenonInstance<typeof config> }) {
+  const existing = await xenon.findBySlug({ collection: "posts", slug: "welcome", draft: true });
+  if (existing) return;
+
+  await xenon.create({
+    collection: "posts",
+    slug: "welcome",
+    data: {
+      title: "Welcome to XenonCMS",
+      body: { type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: "Hello!" }] }] },
+    },
+  });
+}
+```
+
+### Declarative JSON seed fixture
+
+```json title="xenon.seed.json"
+{
+  "collections": {
+    "posts": [
+      {
+        "slug": "welcome",
+        "data": { "title": "Welcome to XenonCMS" }
+      }
+    ]
+  },
+  "globals": {
+    "site-settings": {
+      "data": { "siteName": "Acme Corp" }
+    }
+  }
+}
+```
+
+## JSONB field rename & move backfills (`xenon migrate`)
+
+Because Xenon stores fields in JSONB, adding a field needs no migration — and when you **rename** a field or **move** it into/out of a `group`, `array`, or `blocks` container, `xenon migrate` backfills every stored live `data` and `draftData` row and refreshes full-text search vectors automatically.
+
+```bash
+# 1. Dry-run a flat rename first
+bunx xenon-cms migrate rename posts excerpt summary --dry-run
+
+# 2. Apply the rename across live and draft rows
+bunx xenon-cms migrate rename posts excerpt summary
+
+# Move a top-level field into a nested group
+bunx xenon-cms migrate move posts metaTitle seo.title
+
+# Move a field out of a group back to top-level
+bunx xenon-cms migrate move posts seo.summary excerpt
+
+# Rename a field inside every row of an array field
+bunx xenon-cms migrate rename posts "links[].label" "links[].title"
+
+# Rename a field inside one specific block type
+bunx xenon-cms migrate rename posts "sections[hero].headline" "sections[hero].title"
+
+# Target a global singleton, overwrite existing destination values, or include version snapshots
+bunx xenon-cms migrate rename site-settings footerText copyright --global
+bunx xenon-cms migrate rename posts excerpt summary --versions --overwrite
+```
+
+By default, if a document already has a value at the destination path, `xenon migrate` leaves it untouched so newly edited content is never clobbered. Pass `--overwrite` to force replacement.
+
+## Programmatic API
+
+All data and migration helpers are also exported from `xenon-cms/server` (`exportXenonData`, `importXenonData`, `seedXenonFixture`, `migrateFieldPath`) for use inside custom scripts or CI jobs.

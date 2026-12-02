@@ -256,6 +256,9 @@ export function createDatabaseAdapter(connect: () => Promise<Connection>): Datab
           if (violation.constraint === "xenon_documents_collection_slug_idx") {
             throw new SlugConflictError(collection, slug ?? "");
           }
+          if (violation.constraint === "xenon_documents_pkey") {
+            throw err;
+          }
         }
         // Fallback if a driver omits `constraint` and embeds the index name in the error message.
         if (violation.message) {
@@ -331,7 +334,7 @@ export function createDatabaseAdapter(connect: () => Promise<Connection>): Datab
         : eq(t.collection, args.collection);
       const filters = [
         collectionFilter,
-        compileWhere(args.where, args.source, indexedFields),
+        compileWhere(args.where, args.source, indexedFields, args.localization),
       ];
       const trash = args.trash ?? "exclude";
       if (trash === "exclude") filters.push(sql`${t.deletedAt} is null`);
@@ -348,7 +351,7 @@ export function createDatabaseAdapter(connect: () => Promise<Connection>): Datab
 
       const orderBy = searchQuery && !args.sort?.trim()
         ? compileSearchRankOrder(args.source, searchQuery)
-        : compileOrderBy(args.sort, args.source);
+        : compileOrderBy(args.sort, args.source, args.localization);
       const [{ total } = { total: 0 }] = await db().select({ total: count() }).from(t).where(condition);
       let query = db().select().from(t).where(condition).orderBy(orderBy).$dynamic();
       if (limit > 0) query = query.limit(limit).offset((page - 1) * limit);
@@ -385,11 +388,12 @@ export function createDatabaseAdapter(connect: () => Promise<Connection>): Datab
         : input.draftData !== null
           ? fallbackSearchText(input.slug, input.draftData)
           : null;
+      const id = input.id?.trim() ? input.id.trim() : crypto.randomUUID();
       return guard(input.collection, input.slug, async () => {
         const [row] = await db()
           .insert(t)
           .values({
-            id: crypto.randomUUID(),
+            id,
             collection: input.collection,
             slug: input.slug,
             status: input.status,
@@ -507,6 +511,15 @@ export function createDatabaseAdapter(connect: () => Promise<Connection>): Datab
     async findVersionById(collection, id) {
       const [row] = await db().select().from(v).where(and(eq(v.collection, collection), eq(v.id, id))).limit(1);
       return row ? toVersion(row as VersionRow) : null;
+    },
+
+    async updateVersionData(collection, id, data) {
+      const rows = await db()
+        .update(v)
+        .set({ data })
+        .where(and(eq(v.collection, collection), eq(v.id, id)))
+        .returning({ id: v.id });
+      return rows.length > 0;
     },
 
     async createApiKey(input) {

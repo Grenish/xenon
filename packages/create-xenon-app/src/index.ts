@@ -127,18 +127,20 @@ export async function createXenonApp(options: CreateOptions = {}): Promise<Creat
       });
       template = getStarterTemplate(id);
     }
-    if (srcDir !== undefined) log(ui.answer("Layout", srcDir ? "src/ directory" : "Root app/ directory"));
-    else {
-      const layout = await ui.select<"src" | "root">({
-        label: "Layout",
-        message: "Where should the app code live?",
-        choices: [
-          { value: "src", label: "src/ directory", hint: "src/app, src/xenon.config.ts" },
-          { value: "root", label: "Root app/ directory", hint: "app/, xenon.config.ts at the project root" },
-        ],
-        initial: "src",
-      });
-      srcDir = layout === "src";
+    if (template?.id === "next") {
+      if (srcDir !== undefined) log(ui.answer("Layout", srcDir ? "src/ directory" : "Root app/ directory"));
+      else {
+        const layout = await ui.select<"src" | "root">({
+          label: "Layout",
+          message: "Where should the app code live?",
+          choices: [
+            { value: "src", label: "src/ directory", hint: "src/app, src/xenon.config.ts" },
+            { value: "root", label: "Root app/ directory", hint: "app/, xenon.config.ts at the project root" },
+          ],
+          initial: "src",
+        });
+        srcDir = layout === "src";
+      }
     }
     if (db) log(ui.answer("Database", DB_LABELS[db].label));
     else {

@@ -10,6 +10,7 @@
  * documents included (before `select` projection). Deletes run `beforeDelete` → delete → `afterDelete`
  * (with `permanent: false` when the document goes to the trash; purging a trashed document runs none).
  */
+import type { LocaleOptions } from "./localization";
 import type { XenonInstance } from "../server/types";
 import type { AnyCollection, XenonUser } from "./types";
 
@@ -27,7 +28,7 @@ export type HookOperation = "create" | "update";
  */
 export type HookContext = Record<string, unknown>;
 
-export interface HookBaseArgs {
+export interface HookBaseArgs extends LocaleOptions {
   /** The collection being operated on. */
   collection: AnyCollection;
   /** Acting user (`null` for anonymous or trusted server calls without a user). */
@@ -108,13 +109,13 @@ export type BeforeDeleteHook<Doc = AnyDoc> = (args: DeleteHookArgs<Doc>) => Mayb
 export type AfterDeleteHook<Doc = AnyDoc> = (args: DeleteHookArgs<Doc>) => MaybePromise<void>;
 
 /** Collection-level hooks. Each accepts one function or an array run in order. */
-export interface CollectionHooks<D = AnyDoc, Doc = AnyDoc> {
+export interface CollectionHooks<D = AnyDoc, Doc = AnyDoc, ReadDoc = Doc> {
   beforeValidate?: MaybeArray<BeforeValidateHook<D, Doc>>;
   beforeChange?: MaybeArray<BeforeChangeHook<D, Doc>>;
   afterChange?: MaybeArray<AfterChangeHook<Doc>>;
-  afterRead?: MaybeArray<AfterReadHook<Doc>>;
-  beforeDelete?: MaybeArray<BeforeDeleteHook<Doc>>;
-  afterDelete?: MaybeArray<AfterDeleteHook<Doc>>;
+  afterRead?: MaybeArray<AfterReadHook<ReadDoc>>;
+  beforeDelete?: MaybeArray<BeforeDeleteHook<ReadDoc>>;
+  afterDelete?: MaybeArray<AfterDeleteHook<ReadDoc>>;
 }
 
 // biome-ignore lint/suspicious/noExplicitAny: erased hook signatures so every typed collection fits `AnyCollection`.
