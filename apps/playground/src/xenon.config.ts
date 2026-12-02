@@ -60,13 +60,13 @@ const posts = defineCollection({
   url: (doc) => `/posts/${doc.slug}`,
   admin: { useAsTitle: "title", autosave: true },
   fields: {
-    title: text({ required: true, maxLength: 200 }),
-    excerpt: textarea(),
+    title: text({ localized: true, required: true, maxLength: 200 }),
+    excerpt: textarea({ localized: true }),
     category: select({ options: ["news", "guide", "release"], required: true }),
     tags: select({ options: ["typescript", "nextjs", "cms"], hasMany: true }),
     featured: boolean({ defaultValue: false }),
     readingTime: number({ integer: true, min: 0 }),
-    body: richText({ blocks: [callout, cta] }),
+    body: richText({ localized: true, blocks: [callout, cta] }),
     cover: media({ relationTo: "media" }),
     related: relation({ relationTo: "posts", hasMany: true }),
   },
@@ -137,6 +137,10 @@ export type Media = InferCollectionType<typeof mediaCollection>;
 
 export default defineConfig({
   collections: [posts, pages, mediaCollection],
+  localization: {
+    defaultLocale: "en",
+    locales: [{ code: "en", label: "English" }, { code: "fr", label: "Français" }],
+  },
   // DATABASE_URL → real Postgres; otherwise an embedded PGlite database in .xenon/ (zero setup).
   db: process.env.DATABASE_URL
     ? postgresAdapter({ connectionString: process.env.DATABASE_URL })

@@ -83,7 +83,11 @@ export type Where = {
   or?: Where[];
 } & { [field: string]: WhereOperators | Where[] | undefined };
 
+export type { LocaleQuery } from "./locale-query";
+
 export interface FindArgs {
+  /** Select a translation at these JSON paths for where/sort, before pagination. */
+  localization?: import("./locale-query").LocaleQuery;
   collection: string;
   /**
    * `published`: only `status = "published"` documents, fields read from `data`.

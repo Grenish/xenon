@@ -467,7 +467,15 @@ export function parsePopulate(
   return cleaned as RuntimePopulate;
 }
 
+export function parseLocaleOptions(params: URLSearchParams): import("../core/localization").LocaleOptions {
+  const locale = single(params, "locale");
+  const fallback = single(params, "fallbackLocale");
+  return { ...(locale === null ? {} : { locale }), ...(fallback === null ? {} : { fallbackLocale: fallback === "false" ? false : fallback }) };
+}
+
 export interface ParsedReadQuery {
+  locale?: string;
+  fallbackLocale?: string | false;
   draft: boolean;
   select?: RuntimeSelect;
   populate?: RuntimePopulate;
@@ -482,6 +490,7 @@ export function parseReadQuery(
   const select = parseSelect(params, collection);
   const populate = parsePopulate(params, collection, getCollection);
   return {
+    ...parseLocaleOptions(params),
     draft: parseDraft(params),
     ...(select ? { select } : {}),
     ...(populate ? { populate } : {}),

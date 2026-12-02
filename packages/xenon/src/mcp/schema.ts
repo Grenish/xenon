@@ -391,7 +391,9 @@ export function buildFieldsObjectSchema(fields: FieldsMap, options: BuildFieldsS
       }
     }
 
-    properties[key] = prop;
+    properties[key] = field.localized
+      ? { anyOf: [prop, { type: "object", additionalProperties: makeNullable(raw) }], "x-xenon-localized": true }
+      : prop;
   }
 
   const out: SchemaObj = {

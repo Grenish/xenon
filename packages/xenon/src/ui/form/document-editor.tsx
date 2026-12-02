@@ -1,9 +1,13 @@
 "use client";
 
+import { useTranslation } from "../admin/language";
+import { ContentLocaleSelect, FallbackHint } from "./locale-switcher";
+import { editorValues, translationValue, withTranslation } from "./locale-values";
+import { useAdminLanguage } from "../admin/language";
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { RiAlertLine, RiCalendarScheduleLine, RiFileCopyLine, RiHistoryLine, RiLinksLine, RiMoreLine, RiDeleteBinLine, RiEditLine, RiEyeLine, RiEyeOffLine, RiLockLine, RiSave3Line } from "@remixicon/react";
-import { StatusBadge, timeAgo, formatDate } from "../admin/format";
+import { StatusBadge, useAdminDates } from "../admin/format";
 import { registerDirtyBlocker } from "../admin/dirty-guard";
 import { useShellBar } from "../admin/shell-bar";
 import { AvatarStack, displayName, type DocPresence, PersonAvatar, useDocPresence } from "../admin/presence";
@@ -38,6 +42,8 @@ function initialFocalPoint(doc: AdminDoc | null): FocalPoint {
 }
 
 export function DocumentEditor({ collection, doc }: { collection: ClientCollection; doc: AdminDoc | null }) {
+  const { formatDate, timeAgo } = useAdminDates();
+  const tr = useTranslation();
   const { basePath, services } = useAdmin();
   const router = useAdminRouter();
   const [current, setCurrent] = useState(doc);
@@ -98,7 +104,9 @@ export function DocumentEditor({ collection, doc }: { collection: ClientCollecti
     });
     return () => { active = false; };
   }, [collection.upload, collection.slug, current?.id, services, confirmDelete]);
-  const title = documentTitle(collection, data);
+  const { locale, localization } = useAdminLanguage();
+  const localized = useMemo(() => editorValues(collection.fields, data, locale), [collection.fields, data, locale]);
+  const title = documentTitle(collection, localized, tr);
   const canvasId = useId();
   // Document canvas: the title field and the first rich-text field form the writing surface.
   const titleField = collection.fields.find((field) => field.name === collection.admin.useAsTitle && (field.type === "text" || field.type === "textarea") && !field.admin.hidden);
@@ -177,7 +185,7 @@ export function DocumentEditor({ collection, doc }: { collection: ClientCollecti
       else messages.push(issue.message);
     }
     setFieldErrors(fields);
-    setFormError(messages.length ? [...new Set(messages)].join(" ") : Object.keys(fields).length ? "Please check the highlighted fields." : result.error.message);
+    setFormError(messages.length ? [...new Set(messages)].join(" ") : Object.keys(fields).length ? tr("common.pleaseCheckTheHighlightedFields") : result.error.message);
     toast.error(result.error.message);
     requestAnimationFrame(() => alertRef.current?.focus());
   }
@@ -192,10 +200,10 @@ export function DocumentEditor({ collection, doc }: { collection: ClientCollecti
 
   async function save(draft: boolean, expectedUpdatedAt = current?.updatedAt) {
     if (busy.current || readOnly) return;
-    const errors = validateFields(collection.fields, data, draft);
+    const errors = validateFields(collection.fields, data, draft, undefined, tr);
     setFieldErrors(errors); setFormError("");
-    if (Object.keys(errors).length) { setFormError("Please check the highlighted fields."); requestAnimationFrame(() => alertRef.current?.focus()); return; }
-    if (collection.upload && !current && !file) { setFormError("Choose a file before saving."); return; }
+    if (Object.keys(errors).length) { setFormError(tr("common.pleaseCheckTheHighlightedFields")); requestAnimationFrame(() => alertRef.current?.focus()); return; }
+    if (collection.upload && !current && !file) { setFormError(tr("documentEditor.chooseAFileBeforeSaving")); return; }
     busy.current = true;
     setPending(draft ? "save" : "publish");
     try {
@@ -214,9 +222,9 @@ export function DocumentEditor({ collection, doc }: { collection: ClientCollecti
       }
       if (!current) leaving.current = true;
       accept(result.data);
-      toast.success(draft ? "Draft saved" : isDraftsEnabled ? "Published" : "Changes saved");
+      toast.success(draft ? tr("common.draftSaved") : isDraftsEnabled ? tr("common.published") : tr("common.changesSaved"));
       if (!current) router.replace(adminRoutes.edit(basePath, collection.slug, result.data.id));
-    } catch { setFormError("Your changes could not be saved. Check your connection and try again."); toast.error("Could not save changes"); }
+    } catch { setFormError(tr("common.yourChangesCouldNotBeSavedCheckYourConnectionAndTry")); toast.error(tr("common.couldNotSaveChanges")); }
     finally { busy.current = false; setPending(null); }
   }
 
@@ -229,21 +237,21 @@ export function DocumentEditor({ collection, doc }: { collection: ClientCollecti
       setCurrent(result.data);
       // Preserve unsaved editor input while changing the publication state.
       if (!dirty) accept(result.data);
-      toast.success("Unpublished");
-    } catch { toast.error("Could not unpublish. Try again."); }
+      toast.success(tr("common.unpublished"));
+    } catch { toast.error(tr("common.couldNotUnpublishTryAgain")); }
     finally { busy.current = false; setPending(null); }
   }
 
   async function duplicate() {
     if (!current || busy.current) return;
-    if (dirty) { toast("Save your changes first", { description: "The copy is made from the saved version." }); return; }
+    if (dirty) { toast("Save your changes first", { description: tr("documentEditor.theCopyIsMadeFromTheSavedVersion") }); return; }
     busy.current = true; setPending("duplicate");
     try {
       const result = await services.duplicate({ collection: collection.slug, id: current.id });
       if (!result.ok) { showError(result); return; }
-      toast.success("Copy created", { description: "You're now editing the copy." });
+      toast.success(tr("documentEditor.copyCreated"), { description: tr("documentEditor.youReNowEditingTheCopy") });
       router.push(adminRoutes.edit(basePath, collection.slug, result.data.id));
-    } catch { toast.error("Could not duplicate this item. Try again."); }
+    } catch { toast.error(tr("documentEditor.couldNotDuplicateThisItemTryAgain")); }
     finally { busy.current = false; setPending(null); }
   }
 
@@ -254,7 +262,7 @@ export function DocumentEditor({ collection, doc }: { collection: ClientCollecti
     if (busy.current || readOnly || !current || pending || conflict) return;
     const sent = typed.current;
     // Draft rules only; a value that can't be saved yet waits for the next change (or a manual save).
-    if (Object.keys(validateFields(collection.fields, sent.data, true)).length) return;
+    if (Object.keys(validateFields(collection.fields, sent.data, true, undefined, tr)).length) return;
     busy.current = true; setAutosaving(true);
     try {
       const result = await services.save({
@@ -295,9 +303,9 @@ export function DocumentEditor({ collection, doc }: { collection: ClientCollecti
       if (!result.ok) { showError(result); return; }
       leaving.current = true;
       setConfirmDelete(false); setBaseline(JSON.stringify(data)); setFile(null);
-      toast.success(collection.trash ? `${collection.labels.singular} moved to the trash` : `${collection.labels.singular} deleted`);
+      toast.success(collection.trash ? tr("documentEditor.movedToTheTrash", { singular: collection.labels.singular }) : tr("documentEditor.deleted", { singular: collection.labels.singular }));
       router.replace(adminRoutes.list(basePath, collection.slug));
-    } catch { toast.error("Could not delete this item. Try again."); }
+    } catch { toast.error(tr("documentEditor.couldNotDeleteThisItemTryAgain")); }
     finally { busy.current = false; setPending(null); }
   }
 
@@ -312,10 +320,10 @@ export function DocumentEditor({ collection, doc }: { collection: ClientCollecti
     void services.get({ collection: collection.slug, id: current.id }).then((result) => {
       if (!result.ok || result.data.updatedAt <= (current?.updatedAt ?? "")) return;
       accept(result.data);
-      toast(`${by ? displayName(by.user) : "Someone"} saved changes`, { description: "You're seeing the latest version." });
+      toast(`${by ? displayName(by.user) : "Someone"} saved changes`, { description: tr("common.youReSeeingTheLatestVersion") });
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [newest, dirty, pending, current?.updatedAt]);
+  }, [newest, dirty, pending, current?.updatedAt, tr]);
 
   const shortcut = useRef(save);
   shortcut.current = save;
@@ -342,13 +350,15 @@ export function DocumentEditor({ collection, doc }: { collection: ClientCollecti
     });
   };
   const conflictAuthor = conflict ? (() => { const p = presence.peers.find((peer) => peer.version === conflict.latest.updatedAt); return p ? displayName(p.user) : null; })() : null;
-  const saveState = readOnly ? "Read-only" : pending === "remove" ? "Deleting…" : pending === "unpublish" ? "Unpublishing…" : pending === "duplicate" ? "Duplicating…" : pending || autosaving ? "Saving…" : dirty ? (autosaveFailed ? "Autosave failed" : "Unsaved changes") : current ? `Saved ${timeAgo(current.updatedAt)}` : "Not saved yet";
-  const words = bodyField ? richTextToPlainText(data[bodyField.name] as RichTextDocument | null).trim().split(/\s+/).filter(Boolean).length : 0;
+  const saveState = readOnly ? tr("common.readOnly") : pending === "remove" ? tr("documentEditor.deleting") : pending === "unpublish" ? tr("common.unpublishing") : pending === "duplicate" ? tr("documentEditor.duplicating") : pending || autosaving ? tr("common.saving") : dirty ? (autosaveFailed ? tr("documentEditor.autosaveFailed") : tr("common.unsavedChanges")) : current ? tr("common.saved2", { value: timeAgo(current.updatedAt) }) : tr("common.notSavedYet");
+  const words = bodyField ? richTextToPlainText(localized[bodyField.name] as RichTextDocument | null).trim().split(/\s+/).filter(Boolean).length : 0;
   // Title/body layout: the canvas also holds fields placed in "main" (and page builders, which need the width).
   const canvasFields = canvasMode ? collection.fields.filter((field) => field !== titleField && field !== bodyField && (field.admin.position === "main" || (field.type === "blocks" && field.admin.position !== "sidebar"))) : [];
   const propertyFields = canvasMode ? collection.fields.filter((field) => field !== titleField && field !== bodyField && !canvasFields.includes(field)) : collection.fields.filter((field) => field.admin.position === "sidebar");
 
-  const docLabel = current || dirty ? title : `New ${collection.labels.singular.toLowerCase()}`;
+  const sourceField = collection.fields.find(f => f.name === collection.slugFrom);
+  const slugSource = sourceField ? translationValue(sourceField, data[sourceField.name], localization?.defaultLocale) : null;
+  const docLabel = current || dirty ? title : tr("common.new", { value: collection.labels.singular.toLowerCase() });
   const liveDoc = useMemo(
     () => ({
       id: current?.id ?? "",
@@ -356,13 +366,13 @@ export function DocumentEditor({ collection, doc }: { collection: ClientCollecti
       status: current?.status ?? "draft",
       createdAt: current?.createdAt ?? "",
       updatedAt: current?.updatedAt ?? "",
-      ...data,
+      ...localized,
     }),
-    [current, slugEdit, data],
+    [current, slugEdit, localized],
   );
   const previewToggle = collection.admin.hasPreview ? (
     <Button type="button" variant={previewOpen ? "secondary" : "outline"} aria-pressed={previewOpen} onClick={() => setPreviewOpen((open) => !open)}>
-      <RiEyeLine data-icon="inline-start" />Preview
+      <RiEyeLine data-icon="inline-start" />{tr("common.preview")}
     </Button>
   ) : null;
   useShellBar({
@@ -374,19 +384,19 @@ export function DocumentEditor({ collection, doc }: { collection: ClientCollecti
     </>,
     actions: readOnly ? <div className="xe:flex xe:items-center xe:gap-1.5">
       {previewToggle}
-      <Button type="button" onClick={presence.takeover}><RiEditLine data-icon="inline-start" />{presence.mode === "taken" && !presence.holder ? "Continue editing" : "Take over"}</Button>
+      <Button type="button" onClick={presence.takeover}><RiEditLine data-icon="inline-start" />{presence.mode === "taken" && !presence.holder ? tr("common.continueEditing") : tr("common.takeOver")}</Button>
     </div> : <div className="xe:flex xe:items-center xe:gap-1.5">
       {previewToggle}
-      {current && collection.versions ? <Tooltip><TooltipTrigger render={<Button type="button" variant="ghost" size="icon" aria-label="History" disabled={!!pending} onClick={() => setHistoryOpen(true)} />}><RiHistoryLine /></TooltipTrigger><TooltipContent>History</TooltipContent></Tooltip> : null}
-      {isDraftsEnabled ? <Button type="button" variant="outline" className="xe:hidden xe:sm:inline-flex" disabled={!!pending} onClick={() => void save(true)}>{pending === "save" ? <Spinner /> : null}Save draft</Button> : null}
-      <Button type="button" disabled={!!pending} onClick={() => void save(false)}>{pending === "publish" ? <Spinner /> : null}{isDraftsEnabled ? "Publish" : "Save"}</Button>
-      {current ? <DropdownMenu><DropdownMenuTrigger ref={actionsButton} render={<Button type="button" variant="ghost" size="icon" aria-label="More document actions" disabled={!!pending} />}><RiMoreLine /></DropdownMenuTrigger>
+      {current && collection.versions ? <Tooltip><TooltipTrigger render={<Button type="button" variant="ghost" size="icon" aria-label={tr("common.history")} disabled={!!pending} onClick={() => setHistoryOpen(true)} />}><RiHistoryLine /></TooltipTrigger><TooltipContent>{tr("common.history")}</TooltipContent></Tooltip> : null}
+      {isDraftsEnabled ? <Button type="button" variant="outline" className="xe:hidden xe:sm:inline-flex" disabled={!!pending} onClick={() => void save(true)}>{pending === "save" ? <Spinner /> : null}{tr("common.saveDraft")}</Button> : null}
+      <Button type="button" disabled={!!pending} onClick={() => void save(false)}>{pending === "publish" ? <Spinner /> : null}{isDraftsEnabled ? tr("common.publishAction") : tr("common.save2")}</Button>
+      {current ? <DropdownMenu><DropdownMenuTrigger ref={actionsButton} render={<Button type="button" variant="ghost" size="icon" aria-label={tr("documentEditor.moreDocumentActions")} disabled={!!pending} />}><RiMoreLine /></DropdownMenuTrigger>
         <DropdownMenuContent align="end"><DropdownMenuGroup>
-          {isDraftsEnabled ? <DropdownMenuItem className="xe:sm:hidden" onClick={() => void save(true)}><RiSave3Line />Save draft</DropdownMenuItem> : null}
-          {collection.scheduling ? <DropdownMenuItem onClick={() => setScheduleOpen(true)}><RiCalendarScheduleLine />Schedule…</DropdownMenuItem> : null}
-          {!collection.upload ? <DropdownMenuItem onClick={() => void duplicate()}><RiFileCopyLine />Duplicate</DropdownMenuItem> : null}
-          {isDraftsEnabled && current.status === "published" ? <><DropdownMenuItem onClick={() => void unpublish()}><RiEyeOffLine />Unpublish</DropdownMenuItem><DropdownMenuSeparator /></> : null}
-          <DropdownMenuItem variant="destructive" onClick={() => setConfirmDelete(true)}><RiDeleteBinLine />{collection.trash ? "Move to trash" : "Delete"}</DropdownMenuItem>
+          {isDraftsEnabled ? <DropdownMenuItem className="xe:sm:hidden" onClick={() => void save(true)}><RiSave3Line />{tr("common.saveDraft")}</DropdownMenuItem> : null}
+          {collection.scheduling ? <DropdownMenuItem onClick={() => setScheduleOpen(true)}><RiCalendarScheduleLine />{tr("documentEditor.schedule")}</DropdownMenuItem> : null}
+          {!collection.upload ? <DropdownMenuItem onClick={() => void duplicate()}><RiFileCopyLine />{tr("documentEditor.duplicate")}</DropdownMenuItem> : null}
+          {isDraftsEnabled && current.status === "published" ? <><DropdownMenuItem onClick={() => void unpublish()}><RiEyeOffLine />{tr("common.unpublish")}</DropdownMenuItem><DropdownMenuSeparator /></> : null}
+          <DropdownMenuItem variant="destructive" onClick={() => setConfirmDelete(true)}><RiDeleteBinLine />{collection.trash ? tr("common.moveToTrash") : tr("common.delete")}</DropdownMenuItem>
         </DropdownMenuGroup></DropdownMenuContent>
       </DropdownMenu> : null}
     </div>,
@@ -396,16 +406,17 @@ export function DocumentEditor({ collection, doc }: { collection: ClientCollecti
   const visibleProperties = propertyFields.some((field) => !field.admin.hidden);
 
   // Full-bleed on the sheet: the canvas on the left, the inspector as a ruled column on the right.
-  return <PreviewSplitPane open={previewOpen} kind="collection" slug={collection.slug} id={current?.id} liveDoc={liveDoc} formData={data} docSlug={slugEdit} savedVersion={current?.updatedAt} onClose={() => setPreviewOpen(false)}>
+  return <PreviewSplitPane open={previewOpen} kind="collection" slug={collection.slug} id={current?.id} liveDoc={liveDoc} formData={localized} docSlug={slugEdit} savedVersion={current?.updatedAt} onClose={() => setPreviewOpen(false)}>
   <div data-xe-full className="xe:flex xe:flex-col xe:lg:grid xe:lg:min-h-[calc(100dvh-3.5rem-2px)] xe:lg:grid-cols-[minmax(0,1fr)_21rem]">
     <div className="xe:flex xe:min-w-0 xe:flex-col xe:gap-6 xe:px-4 xe:pt-6 xe:pb-10 xe:sm:px-8 xe:lg:pt-10">
+      <ContentLocaleSelect fields={collection.fields} data={data} />
       {readOnly ? <LockBanner presence={presence} singular={collection.labels.singular.toLowerCase()} dirty={dirty} /> : null}
-      {formError ? <Alert ref={alertRef} tabIndex={-1} variant="destructive" className="xe:mx-auto xe:w-full xe:max-w-[46rem]"><AlertTitle>We couldn’t save your changes</AlertTitle><AlertDescription>{formError}</AlertDescription></Alert> : null}
+      {formError ? <Alert ref={alertRef} tabIndex={-1} variant="destructive" className="xe:mx-auto xe:w-full xe:max-w-[46rem]"><AlertTitle>{tr("common.weCouldnTSaveYourChanges")}</AlertTitle><AlertDescription>{formError}</AlertDescription></Alert> : null}
 
       {collection.upload ? <section className="xe:mx-auto xe:flex xe:w-full xe:max-w-[46rem] xe:flex-col xe:gap-4">
         <div className="xe:flex xe:flex-col xe:gap-1">
-          <h1 className="xe:text-[22px] xe:font-semibold xe:leading-tight xe:tracking-[-0.01em]">{current ? title : `Upload to ${collection.labels.plural.toLowerCase()}`}</h1>
-          <p className="xe:text-sm xe:text-muted-foreground">{current ? "Keep this file or drop in a replacement." : "Choose the file you want to add to your library."}</p>
+          <h1 className="xe:text-[22px] xe:font-semibold xe:leading-tight xe:tracking-[-0.01em]">{current ? title : tr("common.uploadTo", { value: collection.labels.plural.toLowerCase() })}</h1>
+          <p className="xe:text-sm xe:text-muted-foreground">{current ? tr("documentEditor.keepThisFileOrDropInAReplacement") : tr("documentEditor.chooseTheFileYouWantToAddToYourLibrary")}</p>
         </div>
         <FileDropzone file={file} onChange={(nextFile) => { setFile(nextFile); if (nextFile) setFocal({ x: 0.5, y: 0.5 }); else setFocal(focalBaseline); }} disabled={locked} accept={collection.upload.mimeTypes?.join(",")}
           url={typeof current?.data.url === "string" ? current.data.url : null} filename={typeof current?.data.filename === "string" ? current.data.filename : null} mimeType={typeof current?.data.mimeType === "string" ? current.data.mimeType : null} />
@@ -422,7 +433,7 @@ export function DocumentEditor({ collection, doc }: { collection: ClientCollecti
           />
         ) : null}
         <div className="xe:mt-2 xe:flex xe:flex-col xe:gap-4">
-          <h2 className="xe:text-[15px] xe:font-semibold">Details</h2>
+          <h2 className="xe:text-[15px] xe:font-semibold">{tr("common.details")}</h2>
           <FormRenderer fields={collection.fields.filter((field) => field.admin.position !== "sidebar")} data={data} disabled={locked} errors={fieldErrors} onChange={change} />
         </div>
       </section> : null}
@@ -430,17 +441,19 @@ export function DocumentEditor({ collection, doc }: { collection: ClientCollecti
       {canvasMode ? <article className="xe:mx-auto xe:flex xe:w-full xe:max-w-[46rem] xe:flex-col">
         <h1 className="xe:sr-only">{docLabel}</h1>
         {titleField ? <div className="xe:flex xe:flex-col xe:gap-1.5">
-          <TitleInput id={`${canvasId}-title`} label={titleField.label} value={typeof data[titleField.name] === "string" ? data[titleField.name] as string : ""}
-            placeholder={titleField.admin.placeholder ?? `Untitled ${collection.labels.singular.toLowerCase()}`} maxLength={titleField.maxLength} disabled={locked || titleField.admin.readOnly}
-            error={fieldErrors[titleField.name]} onChange={(value) => change(titleField.name, value === "" && titleField.defaultValue !== "" ? null : value)}
+          <TitleInput id={`${canvasId}-title`} label={titleField.label} value={typeof localized[titleField.name] === "string" ? localized[titleField.name] as string : ""}
+            placeholder={titleField.admin.placeholder ?? tr("documentEditor.untitled", { value: collection.labels.singular.toLowerCase() })} maxLength={titleField.maxLength} disabled={locked || titleField.admin.readOnly}
+            error={fieldErrors[titleField.localized ? `${titleField.name}.${locale}` : titleField.name]} onChange={(value) => change(titleField.name, withTranslation(titleField, data[titleField.name], value === "" && titleField.defaultValue !== "" ? null : value, locale))}
             onEnter={() => document.getElementById(`${canvasId}-body`)?.focus()} />
+          <FallbackHint field={titleField} value={data[titleField.name]} />
         </div> : null}
         {bodyField ? <div className="xe:mt-5 xe:flex xe:flex-col xe:gap-1.5">
           <span id={`${canvasId}-body-label`} className="xe:sr-only">{bodyField.label}</span>
-          <RichTextEditor variant="canvas" field={bodyField} id={`${canvasId}-body`} value={data[bodyField.name]} disabled={locked}
-            aria-invalid={!!fieldErrors[bodyField.name]} aria-describedby={fieldErrors[bodyField.name] ? `${canvasId}-body-error` : undefined}
-            onChange={(value) => change(bodyField.name, value)} />
-          {fieldErrors[bodyField.name] ? <p id={`${canvasId}-body-error`} role="alert" className="xe:text-sm xe:text-destructive">{fieldErrors[bodyField.name]}</p> : null}
+          <RichTextEditor key={bodyField.localized ? locale : bodyField.name} variant="canvas" field={bodyField} id={`${canvasId}-body`} value={translationValue(bodyField, data[bodyField.name], locale)} disabled={locked}
+            aria-invalid={!!fieldErrors[bodyField.localized ? `${bodyField.name}.${locale}` : bodyField.name]} aria-describedby={fieldErrors[bodyField.localized ? `${bodyField.name}.${locale}` : bodyField.name] ? `${canvasId}-body-error` : undefined}
+            onChange={(value) => change(bodyField.name, withTranslation(bodyField, data[bodyField.name], value, locale))} />
+          <FallbackHint field={bodyField} value={data[bodyField.name]} />
+          {fieldErrors[bodyField.localized ? `${bodyField.name}.${locale}` : bodyField.name] ? <p id={`${canvasId}-body-error`} role="alert" className="xe:text-sm xe:text-destructive">{fieldErrors[bodyField.localized ? `${bodyField.name}.${locale}` : bodyField.name]}</p> : null}
         </div> : null}
         {canvasFields.length ? <div className="xe:mt-8">
           <FormRenderer fields={canvasFields} data={data} disabled={locked} errors={fieldErrors} onChange={change} />
@@ -455,23 +468,23 @@ export function DocumentEditor({ collection, doc }: { collection: ClientCollecti
     </div>
 
     {/* Inspector: publication state, every other field, then document facts. */}
-    <aside aria-label="Properties" className="xe:flex xe:flex-col xe:border-t xe:border-border xe:bg-background xe:lg:sticky xe:lg:top-0 xe:lg:h-[calc(100dvh-3.5rem-2px)] xe:lg:overflow-y-auto xe:lg:border-t-0 xe:lg:border-l xe:lg:[scrollbar-width:thin]">
+    <aside aria-label={tr("common.properties")} className="xe:flex xe:flex-col xe:border-t xe:border-border xe:bg-background xe:lg:sticky xe:lg:top-0 xe:lg:h-[calc(100dvh-3.5rem-2px)] xe:lg:overflow-y-auto xe:lg:border-t-0 xe:lg:border-l xe:lg:[scrollbar-width:thin]">
       {hasPublishing ? <section className="xe:flex xe:flex-col xe:gap-3 xe:border-b xe:border-border xe:px-5 xe:py-4">
-        <h2 className="xe:text-[13px] xe:font-semibold">Publishing</h2>
+        <h2 className="xe:text-[13px] xe:font-semibold">{tr("common.publishing")}</h2>
         <dl className="xe:flex xe:flex-col xe:gap-2.5 xe:text-[13px]">
-          {isDraftsEnabled ? <div className="xe:flex xe:items-center xe:justify-between xe:gap-2 xe:sm:hidden"><dt className="xe:text-muted-foreground">Status</dt><dd><StatusBadge status={current?.status ?? "draft"} changed={current?.hasUnpublishedChanges} /></dd></div> : null}
+          {isDraftsEnabled ? <div className="xe:flex xe:items-center xe:justify-between xe:gap-2 xe:sm:hidden"><dt className="xe:text-muted-foreground">{tr("common.status")}</dt><dd><StatusBadge status={current?.status ?? "draft"} changed={current?.hasUnpublishedChanges} /></dd></div> : null}
           {collection.slugFrom || current?.slug ? <SlugEditor saved={current?.slug ?? null} live={current?.liveSlug ?? current?.slug ?? null}
             published={current?.status === "published"}
             manual={current?.slugManual === true} edit={slugEdit} disabled={locked || !!collection.upload}
-            automaticFrom={collection.slugFrom ? (typeof data[collection.slugFrom] === "string" ? data[collection.slugFrom] as string : "") : null}
+            automaticFrom={collection.slugFrom ? (typeof slugSource === "string" ? slugSource : "") : null}
             onEdit={setSlugEdit} /> : null}
           {collection.scheduling ? <ScheduleSummary doc={current} /> : null}
-          {current ? <div className="xe:flex xe:items-center xe:justify-between xe:gap-3"><dt className="xe:text-muted-foreground">Updated</dt><dd><Tooltip><TooltipTrigger render={<time dateTime={current.updatedAt} tabIndex={0} suppressHydrationWarning />}>{timeAgo(current.updatedAt)}</TooltipTrigger><TooltipContent>{formatDate(current.updatedAt)}</TooltipContent></Tooltip></dd></div> : null}
-          {current ? <div className="xe:flex xe:items-center xe:justify-between xe:gap-3"><dt className="xe:text-muted-foreground">Created</dt><dd><Tooltip><TooltipTrigger render={<time dateTime={current.createdAt} tabIndex={0} suppressHydrationWarning />}>{timeAgo(current.createdAt)}</TooltipTrigger><TooltipContent>{formatDate(current.createdAt)}</TooltipContent></Tooltip></dd></div> : null}
+          {current ? <div className="xe:flex xe:items-center xe:justify-between xe:gap-3"><dt className="xe:text-muted-foreground">{tr("common.updated")}</dt><dd><Tooltip><TooltipTrigger render={<time dateTime={current.updatedAt} tabIndex={0} suppressHydrationWarning />}>{timeAgo(current.updatedAt)}</TooltipTrigger><TooltipContent>{formatDate(current.updatedAt)}</TooltipContent></Tooltip></dd></div> : null}
+          {current ? <div className="xe:flex xe:items-center xe:justify-between xe:gap-3"><dt className="xe:text-muted-foreground">{tr("common.created")}</dt><dd><Tooltip><TooltipTrigger render={<time dateTime={current.createdAt} tabIndex={0} suppressHydrationWarning />}>{timeAgo(current.createdAt)}</TooltipTrigger><TooltipContent>{formatDate(current.createdAt)}</TooltipContent></Tooltip></dd></div> : null}
         </dl>
       </section> : null}
       {visibleProperties ? <section className="xe:flex xe:flex-col xe:gap-4 xe:border-b xe:border-border xe:px-5 xe:py-4">
-        <h2 className="xe:text-[13px] xe:font-semibold">Details</h2>
+        <h2 className="xe:text-[13px] xe:font-semibold">{tr("common.details")}</h2>
         <FormRenderer fields={propertyFields} data={data} onChange={change} errors={fieldErrors} disabled={locked} />
       </section> : null}
       {collection.upload && current ? (
@@ -479,7 +492,7 @@ export function DocumentEditor({ collection, doc }: { collection: ClientCollecti
           <div className="xe:flex xe:items-center xe:justify-between xe:gap-2">
             <h2 className="xe:inline-flex xe:items-center xe:gap-1.5 xe:text-[13px] xe:font-semibold">
               <RiLinksLine className="xe:size-3.5 xe:text-muted-foreground" aria-hidden />
-              Used in
+              {tr("documentEditor.usedIn")}
             </h2>
             {mediaRefs ? (
               <span className="xe:text-xs xe:tabular-nums xe:text-muted-foreground">{mediaRefs.total}</span>
@@ -487,7 +500,7 @@ export function DocumentEditor({ collection, doc }: { collection: ClientCollecti
           </div>
           {refsLoading && !mediaRefs ? (
             <p className="xe:flex xe:items-center xe:gap-1.5 xe:text-xs xe:text-muted-foreground">
-              <Spinner /> Checking references…
+              <Spinner /> {tr("documentEditor.checkingReferences")}
             </p>
           ) : mediaRefs && mediaRefs.total > 0 ? (
             <ul className="xe:flex xe:flex-col xe:gap-1.5 xe:text-xs">
@@ -507,17 +520,17 @@ export function DocumentEditor({ collection, doc }: { collection: ClientCollecti
                 );
               })}
               {mediaRefs.total > 8 ? (
-                <li className="xe:text-[11px] xe:text-muted-foreground">+{mediaRefs.total - 8} more</li>
+                <li className="xe:text-[11px] xe:text-muted-foreground">+{mediaRefs.total - 8} {tr("documentEditor.more")}</li>
               ) : null}
             </ul>
           ) : (
-            <p className="xe:text-xs xe:text-muted-foreground">Not referenced by any document.</p>
+            <p className="xe:text-xs xe:text-muted-foreground">{tr("documentEditor.notReferencedByAnyDocument")}</p>
           )}
         </section>
       ) : null}
       <div className="xe:mt-auto xe:flex xe:flex-col xe:gap-1.5 xe:border-t xe:border-border xe:bg-muted/60 xe:px-5 xe:py-3 xe:text-xs xe:text-muted-foreground">
-        {bodyField ? <p><span className="xe:tabular-nums xe:text-foreground">{words === 1 ? "1 word" : `${words.toLocaleString()} words`}</span> · {Math.max(1, Math.round(words / 220))} min read</p> : null}
-        <p>{isDraftsEnabled ? <><Kbd>⌘S</Kbd> save draft · <Kbd>⌘↵</Kbd> publish</> : <><Kbd>⌘S</Kbd> save</>}</p>
+        {bodyField ? <p><span className="xe:tabular-nums xe:text-foreground">{words === 1 ? tr("documentEditor.1Word") : tr("documentEditor.words", { value: words.toLocaleString() })}</span> · {Math.max(1, Math.round(words / 220))} {tr("documentEditor.minRead")}</p> : null}
+        <p>{isDraftsEnabled ? <><Kbd>⌘S</Kbd> {tr("common.saveDraftShortcut")} <Kbd>⌘↵</Kbd> {tr("common.publish")}</> : <><Kbd>⌘S</Kbd> {tr("common.save")}</>}</p>
       </div>
     </aside>
     {current && collection.versions ? <VersionHistory collection={collection} doc={current} data={data} dirty={dirty} readOnly={readOnly}
@@ -525,36 +538,36 @@ export function DocumentEditor({ collection, doc }: { collection: ClientCollecti
     {current && collection.scheduling ? <ScheduleDialog collection={collection} doc={current} dirty={dirty} open={scheduleOpen} onOpenChange={setScheduleOpen}
       onSaved={(saved) => { setCurrent(saved); if (!dirty) accept(saved); }} /> : null}
     <AlertDialog open={conflict !== null} onOpenChange={(open) => { if (!open) setConflict(null); }}><AlertDialogContent className="xe:data-[size=default]:max-w-[calc(100%-2rem)] xe:data-[size=default]:sm:max-w-lg"><AlertDialogHeader>
-      <AlertDialogTitle>This {collection.labels.singular.toLowerCase()} changed while you were editing</AlertDialogTitle>
+      <AlertDialogTitle>{tr("documentEditor.this2")} {collection.labels.singular.toLowerCase()} {tr("common.changedWhileYouWereEditing")}</AlertDialogTitle>
       <AlertDialogDescription>
-        {conflictAuthor ? `${conflictAuthor} saved` : "A newer version was saved"} {conflict ? timeAgo(conflict.latest.updatedAt) : ""}. Saving now would overwrite their changes. Keep your version, or load theirs and lose your unsaved edits.
+        {conflictAuthor ? tr("common.saved", { conflictAuthor }) : tr("common.aNewerVersionWasSaved")} {conflict ? timeAgo(conflict.latest.updatedAt) : ""}. {tr("common.conflictWarning")}
       </AlertDialogDescription></AlertDialogHeader>
       <AlertDialogFooter>
-        <AlertDialogCancel>Cancel</AlertDialogCancel>
-        <Button type="button" variant="outline" onClick={() => { if (conflict) { accept(conflict.latest); toast("Loaded the latest version"); } setConflict(null); }}>Load their version</Button>
-        <AlertDialogAction variant="destructive" onClick={() => { const c = conflict; setConflict(null); if (c) void save(c.draft, c.latest.updatedAt); }}>Overwrite with mine</AlertDialogAction>
+        <AlertDialogCancel>{tr("common.cancel")}</AlertDialogCancel>
+        <Button type="button" variant="outline" onClick={() => { if (conflict) { accept(conflict.latest); toast("Loaded the latest version"); } setConflict(null); }}>{tr("common.loadTheirVersion")}</Button>
+        <AlertDialogAction variant="destructive" onClick={() => { const c = conflict; setConflict(null); if (c) void save(c.draft, c.latest.updatedAt); }}>{tr("common.overwriteWithMine")}</AlertDialogAction>
       </AlertDialogFooter>
     </AlertDialogContent></AlertDialog>
-    <AlertDialog open={pendingLeave !== null} onOpenChange={(open) => { if (!open) setPendingLeave(null); }}><AlertDialogContent><AlertDialogHeader><AlertDialogTitle>Discard unsaved changes?</AlertDialogTitle><AlertDialogDescription>You have changes to “{title}” that haven’t been saved. If you leave now, they’ll be lost.</AlertDialogDescription></AlertDialogHeader>
-      <AlertDialogFooter><AlertDialogCancel>Keep editing</AlertDialogCancel><AlertDialogAction variant="destructive" onClick={() => {
+    <AlertDialog open={pendingLeave !== null} onOpenChange={(open) => { if (!open) setPendingLeave(null); }}><AlertDialogContent><AlertDialogHeader><AlertDialogTitle>{tr("common.discardUnsavedChanges")}</AlertDialogTitle><AlertDialogDescription>{tr("common.youHaveChangesTo")}{title}{tr("common.thatHavenTBeenSavedIfYouLeaveNowTheyLlBe")}</AlertDialogDescription></AlertDialogHeader>
+      <AlertDialogFooter><AlertDialogCancel>{tr("common.keepEditing")}</AlertDialogCancel><AlertDialogAction variant="destructive" onClick={() => {
         const next = pendingLeave; leaving.current = true; setPendingLeave(null); setBaseline(JSON.stringify(data)); setFile(null);
         next?.proceed();
-      }}>Discard changes</AlertDialogAction></AlertDialogFooter>
+      }}>{tr("common.discardChanges")}</AlertDialogAction></AlertDialogFooter>
     </AlertDialogContent></AlertDialog>
-    <AlertDialog open={confirmDelete} onOpenChange={(open) => { if (!pending) setConfirmDelete(open); }}><AlertDialogContent finalFocus={actionsButton}><AlertDialogHeader><AlertDialogTitle>{collection.trash ? "Move" : "Delete"} this {collection.labels.singular.toLowerCase()}{collection.trash ? " to the trash" : ""}?</AlertDialogTitle><AlertDialogDescription>{collection.trash ? `“${title}” leaves the site now. You can restore it from the trash.` : `“${title}” will be permanently deleted. This can’t be undone.`}</AlertDialogDescription></AlertDialogHeader>
+    <AlertDialog open={confirmDelete} onOpenChange={(open) => { if (!pending) setConfirmDelete(open); }}><AlertDialogContent finalFocus={actionsButton}><AlertDialogHeader><AlertDialogTitle>{collection.trash ? tr("documentEditor.move") : tr("common.delete")} {tr("documentEditor.this")} {collection.labels.singular.toLowerCase()}{collection.trash ? tr("documentEditor.toTheTrash") : ""}?</AlertDialogTitle><AlertDialogDescription>{collection.trash ? tr("documentEditor.leavesTheSiteNowYouCanRestoreItFrom", { title }) : tr("documentEditor.willBePermanentlyDeletedThisCanTBeUndone", { title })}</AlertDialogDescription></AlertDialogHeader>
       {collection.upload ? (
         refsLoading ? (
           <p role="status" className="xe:flex xe:items-center xe:gap-2 xe:text-xs xe:text-muted-foreground">
-            <Spinner /> Checking where this file is used…
+            <Spinner /> {tr("documentEditor.checkingWhereThisFileIsUsed")}
           </p>
         ) : mediaRefs && mediaRefs.total > 0 ? (
           <div role="alert" className="xe:flex xe:flex-col xe:gap-2 xe:rounded-md xe:border xe:border-destructive/40 xe:bg-destructive/5 xe:p-3 xe:text-sm">
             <p className="xe:flex xe:items-center xe:gap-1.5 xe:font-medium xe:text-destructive">
               <RiAlertLine className="xe:size-4 xe:shrink-0" aria-hidden />
-              Used in {mediaRefs.total} {mediaRefs.total === 1 ? "document" : "documents"}
+              {tr("documentEditor.usedIn")} {mediaRefs.total} {mediaRefs.total === 1 ? tr("documentEditor.document") : tr("documentEditor.documents")}
             </p>
             <p className="xe:text-xs xe:text-muted-foreground">
-              Deleting this file will leave missing media references in the documents below. You can still continue if you want to remove it anyway.
+              {tr("documentEditor.deletingThisFileWillLeaveMissingMediaReferencesInTheDocuments")}
             </p>
             <ul className="xe:flex xe:max-h-40 xe:flex-col xe:gap-1 xe:overflow-y-auto xe:text-xs">
               {mediaRefs.references.map((ref) => {
@@ -574,14 +587,14 @@ export function DocumentEditor({ collection, doc }: { collection: ClientCollecti
               })}
               {mediaRefs.total > mediaRefs.references.length ? (
                 <li className="xe:px-2 xe:py-0.5 xe:text-[11px] xe:text-muted-foreground">
-                  +{mediaRefs.total - mediaRefs.references.length} more
+                  +{mediaRefs.total - mediaRefs.references.length} {tr("documentEditor.more")}
                 </li>
               ) : null}
             </ul>
           </div>
         ) : null
       ) : null}
-      <AlertDialogFooter><AlertDialogCancel disabled={!!pending}>Keep it</AlertDialogCancel><AlertDialogAction variant="destructive" disabled={!!pending} onClick={() => void remove()}>{pending === "remove" ? <Spinner /> : <RiDeleteBinLine data-icon="inline-start" />}{collection.trash ? (mediaRefs?.total ? "Move to trash anyway" : "Move to trash") : (mediaRefs?.total ? "Delete anyway" : "Delete permanently")}</AlertDialogAction></AlertDialogFooter>
+      <AlertDialogFooter><AlertDialogCancel disabled={!!pending}>{tr("documentEditor.keepIt")}</AlertDialogCancel><AlertDialogAction variant="destructive" disabled={!!pending} onClick={() => void remove()}>{pending === "remove" ? <Spinner /> : <RiDeleteBinLine data-icon="inline-start" />}{collection.trash ? (mediaRefs?.total ? tr("documentEditor.moveToTrashAnyway") : tr("common.moveToTrash")) : (mediaRefs?.total ? tr("documentEditor.deleteAnyway") : tr("documentEditor.deletePermanently"))}</AlertDialogAction></AlertDialogFooter>
     </AlertDialogContent></AlertDialog>
   </div>
   </PreviewSplitPane>;
@@ -615,14 +628,16 @@ function isStale(result: Extract<ActionResult<unknown>, { ok: false }>): boolean
 
 /** Soft-lock notice above the canvas: who holds the document, and how to get it back. */
 function LockBanner({ presence, singular, dirty }: { presence: DocPresence; singular: string; dirty: boolean }) {
+  const { timeAgo } = useAdminDates();
+  const tr = useTranslation();
   const { user } = useAdmin();
   const holder = presence.holder;
   const self = !!holder && holder.user.id === user.id;
   const taker = presence.takenOverBy;
   const name = holder ? displayName(holder.user) : taker ? displayName(taker.user) : "Someone";
   const title = presence.mode === "taken"
-    ? `${taker ? displayName(taker.user) : "Someone"} took over editing ${timeAgo(new Date(taker?.at ?? Date.now()).toISOString())}`
-    : self ? `You're editing this ${singular} in another tab` : `${name} is editing this ${singular}`;
+    ? tr("common.tookOverEditing", { value: taker ? displayName(taker.user) : "Someone", value2: timeAgo(new Date(taker?.at ?? Date.now()).toISOString()) })
+    : self ? tr("documentEditor.youReEditingThisInAnotherTab", { singular }) : tr("documentEditor.isEditingThis", { name, singular });
   const detail = presence.mode === "taken"
     ? dirty ? "Your unsaved changes are still here. Take back editing to save them; if they saved in the meantime, you'll be asked which version to keep." : "You're viewing it read-only. Their saves appear here automatically."
     : self ? "This tab is read-only so the two copies can't overwrite each other. Take over to edit here instead."

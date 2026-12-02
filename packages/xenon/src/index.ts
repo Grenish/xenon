@@ -43,6 +43,9 @@ export type {
   PopulateGlobalInput,
   SelectGlobalInput,
 } from "./core/global";
+export { englishAdminMessages, type AdminMessageKey } from "./core/admin-messages";
+export type { LocaleMap, LocaleResult } from "./core/localized-types";
+export type { ContentLocale, LocaleOptions, LocalizationConfig } from "./core/localization";
 export { defineConfig, getCollection, XenonConfigError } from "./core/config";
 export { XenonError, isXenonError } from "./core/errors";
 export type { XenonErrorCode } from "./core/errors";

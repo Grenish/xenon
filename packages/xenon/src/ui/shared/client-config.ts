@@ -7,6 +7,11 @@ import { autosaveInterval, versionsMax } from "../../core/collection";
 import type { AnyGlobal } from "../../core/global";
 import type { AnyBlock, AnyCollection, Field, FieldAdminOptions, FieldType, SelectOption } from "../../core/types";
 
+export interface ClientLocalization {
+  defaultLocale: string;
+  locales: { code: string; label: string }[];
+}
+
 export interface ClientBlock {
   slug: string;
   labels: { singular: string; plural: string };
@@ -16,6 +21,9 @@ export interface ClientBlock {
 
 export interface ClientField {
   name: string;
+  /** Present on translated fields; used to initialize and validate the default translation. */
+  localized?: boolean;
+  defaultLocale?: string;
   type: FieldType;
   label: string;
   required: boolean;
@@ -122,24 +130,25 @@ function normalizeOptions(options: readonly SelectOption[]) {
   return options.map((o) => (typeof o === "string" ? { label: humanize(o), value: o } : { label: o.label, value: o.value }));
 }
 
-function toClientFields(fields: AnyCollection["fields"]): ClientField[] {
-  return Object.entries(fields).map(([name, f]) => toClientField(name, f as Field));
+function toClientFields(fields: AnyCollection["fields"], defaultLocale?: string): ClientField[] {
+  return Object.entries(fields).map(([name, f]) => toClientField(name, f as Field, defaultLocale));
 }
 
-function toClientBlock(block: AnyBlock): ClientBlock {
+function toClientBlock(block: AnyBlock, defaultLocale?: string): ClientBlock {
   const name = humanize(block.slug);
   return {
     slug: block.slug,
     labels: { singular: block.labels?.singular ?? name, plural: block.labels?.plural ?? pluralize(name) },
     description: block.admin?.description ?? null,
-    fields: toClientFields(block.fields),
+    fields: toClientFields(block.fields, defaultLocale),
   };
 }
 
-export function toClientField(name: string, field: Field): ClientField {
+export function toClientField(name: string, field: Field, defaultLocale?: string): ClientField {
   const out: ClientField = {
     name,
     type: field.type,
+    ...(field.localized ? { localized: true, defaultLocale } : {}),
     label: field.label ?? humanize(name),
     required: field.required === true,
     admin: { ...(field.admin ?? {}) },
@@ -177,10 +186,10 @@ export function toClientField(name: string, field: Field): ClientField {
       out.protocols = [...(field.protocols ?? ["http", "https"])];
       break;
     case "group":
-      out.fields = toClientFields(field.fields);
+      out.fields = toClientFields(field.fields, defaultLocale);
       break;
     case "array": {
-      out.fields = toClientFields(field.fields);
+      out.fields = toClientFields(field.fields, defaultLocale);
       const noun = singularize(out.label);
       out.labels = { singular: field.labels?.singular ?? (noun === out.label ? "Item" : noun), plural: field.labels?.plural ?? out.label };
       if (field.minRows !== undefined) out.minRows = field.minRows;
@@ -188,10 +197,10 @@ export function toClientField(name: string, field: Field): ClientField {
       break;
     }
     case "richText":
-      if (field.blocks?.length) out.blocks = field.blocks.map(toClientBlock);
+      if (field.blocks?.length) out.blocks = field.blocks.map(b => toClientBlock(b, defaultLocale));
       break;
     case "blocks":
-      out.blocks = field.blocks.map(toClientBlock);
+      out.blocks = field.blocks.map(b => toClientBlock(b, defaultLocale));
       if (field.minRows !== undefined) out.minRows = field.minRows;
       if (field.maxRows !== undefined) out.maxRows = field.maxRows;
       break;
@@ -199,10 +208,10 @@ export function toClientField(name: string, field: Field): ClientField {
   return out;
 }
 
-export function toClientCollection(collection: AnyCollection, options: { scheduling?: boolean } = {}): ClientCollection {
+export function toClientCollection(collection: AnyCollection, options: { scheduling?: boolean; defaultLocale?: string } = {}): ClientCollection {
   const name = humanize(collection.slug);
   const singular = collection.labels?.singular ?? singularize(name);
-  const fields = toClientFields(collection.fields);
+  const fields = toClientFields(collection.fields, options.defaultLocale);
   const upload = collection.upload;
   return {
     slug: collection.slug,
@@ -231,11 +240,11 @@ export function toClientCollection(collection: AnyCollection, options: { schedul
   };
 }
 
-export function toClientGlobal(global: AnyGlobal): ClientGlobal {
+export function toClientGlobal(global: AnyGlobal, options: { defaultLocale?: string } = {}): ClientGlobal {
   return {
     slug: global.slug,
     label: global.label ?? humanize(global.slug),
-    fields: toClientFields(global.fields),
+    fields: toClientFields(global.fields, options.defaultLocale),
     drafts: global.drafts !== false,
     admin: {
       group: global.admin?.group ?? null,

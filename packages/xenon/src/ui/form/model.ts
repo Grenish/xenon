@@ -1,4 +1,6 @@
+import { english, type Translate } from "../admin/messages";
 import { isConditionMet } from "../../core/condition";
+import { translationValue } from "./locale-values";
 import { newRowId } from "../../core/row-id";
 import type { ClientBlock, ClientCollection, ClientField } from "../shared/client-config";
 import type { AdminDoc } from "../shared/services";
@@ -16,6 +18,16 @@ export function fieldPath(prefix: string | undefined, name: string | number): st
  * text held in the editor's own normalized form, so an untouched document is never "dirty".
  */
 function formValue(field: ClientField, stored: unknown, present: boolean): unknown {
+  if (field.localized && field.defaultLocale) {
+    const source = isRecord(stored) ? stored : {};
+    const plain = { ...field, localized: false };
+    const entries = Object.entries(source).map(([code, value]) => [code, value == null && code !== field.defaultLocale ? null : formValue(plain, value, true)]);
+    if (!Object.hasOwn(source, field.defaultLocale)) {
+      const value = formValue(plain, undefined, false);
+      if (value !== undefined) entries.push([field.defaultLocale, value]);
+    }
+    return Object.fromEntries(entries);
+  }
   let value = present ? structuredClone(stored) : undefined;
   if (value == null && field.defaultValue !== undefined) value = structuredClone(field.defaultValue);
   switch (field.type) {
@@ -61,6 +73,9 @@ export function newBlock(block: ClientBlock): Record<string, unknown> {
 }
 
 function normalizeValue(field: ClientField, value: unknown): unknown {
+  if (field.localized && isRecord(value)) {
+    return Object.fromEntries(Object.entries(value).map(([code, v]) => [code, normalizeValue({ ...field, localized: false }, v)]));
+  }
   if ((field.type === "text" || field.type === "textarea" || field.type === "email" || field.type === "url" || field.type === "date") && value === "" && field.defaultValue !== "") {
     return null;
   }
@@ -97,10 +112,10 @@ function formatBound(value: string, time: boolean | undefined): string {
 }
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
-function rowCount(field: ClientField, count: number, draft: boolean): string | null {
+function rowCount(field: ClientField, count: number, draft: boolean, t: Translate): string | null {
   const min = draft ? 0 : Math.max(field.minRows ?? 0, field.required ? 1 : 0);
-  if (count < min) return field.required && min === 1 ? `${field.label} is required.` : `Add at least ${min} ${min === 1 ? "item" : "items"}.`;
-  if (field.maxRows !== undefined && count > field.maxRows) return `Use ${field.maxRows} ${field.maxRows === 1 ? "item" : "items"} or fewer.`;
+  if (count < min) return field.required && min === 1 ? t("field.required", { label: field.label }) : t(min === 1 ? "field.minItem" : "field.minItems", { min });
+  if (field.maxRows !== undefined && count > field.maxRows) return t(field.maxRows === 1 ? "field.maxItem" : "field.maxItems", { max: field.maxRows });
   return null;
 }
 
@@ -108,77 +123,88 @@ function rowCount(field: ClientField, count: number, draft: boolean): string | n
  * Client-side checks mirroring the server's built-in rules, keyed by dotted path (`links.0.href`).
  * The server stays authoritative; this only gives instant feedback.
  */
-export function validateFields(fields: ClientField[], data: Record<string, unknown>, draft: boolean, prefix?: string): Record<string, string> {
+export function validateFields(fields: ClientField[], data: Record<string, unknown>, draft: boolean, prefix?: string, t: Translate = english): Record<string, string> {
   const errors: Record<string, string> = {};
+  const siblings = fields.some(f => f.localized && f.defaultLocale) ? Object.fromEntries(fields.map(f => [f.name, translationValue(f, data[f.name])])) : data;
   for (const field of fields) {
     if (field.admin.readOnly || field.admin.hidden) continue;
     // A hidden (condition not met) field keeps its value: only its format is checked, like in a draft.
-    if (!draft && !isConditionMet(field.admin.condition, data)) {
-      Object.assign(errors, validateFields([{ ...field, admin: { ...field.admin, condition: undefined } }], data, true, prefix));
+    if (!draft && !isConditionMet(field.admin.condition, siblings)) {
+      Object.assign(errors, validateFields([{ ...field, admin: { ...field.admin, condition: undefined } }], data, true, prefix, t));
       continue;
     }
     const key = fieldPath(prefix, field.name);
     const value = data[field.name];
+    if (field.localized && field.defaultLocale) {
+      const map = isRecord(value) ? value : {};
+      for (const code of new Set([field.defaultLocale, ...Object.keys(map)])) {
+        const primary = code === field.defaultLocale;
+        if (!primary && map[code] == null) continue;
+        const slot = { ...field, localized: false, name: code, required: primary && field.required, admin: { ...field.admin, condition: undefined } };
+        Object.assign(errors, validateFields([slot], map, draft || !primary, key, t));
+      }
+      continue;
+    }
     if (field.type === "group") {
-      Object.assign(errors, validateFields(field.fields ?? [], isRecord(value) ? value : {}, draft, key));
+      Object.assign(errors, validateFields(field.fields ?? [], isRecord(value) ? value : {}, draft, key, t));
       continue;
     }
     if (field.type === "array" || field.type === "blocks") {
       const rows = Array.isArray(value) ? value : [];
-      const count = rowCount(field, rows.length, draft);
+      const count = rowCount(field, rows.length, draft, t);
       if (count) errors[key] = count;
       rows.forEach((row, i) => {
         if (!isRecord(row)) return;
         const rowFields = field.type === "array" ? field.fields : field.blocks?.find((b) => b.slug === row.blockType)?.fields;
-        Object.assign(errors, validateFields(rowFields ?? [], row, draft, fieldPath(key, i)));
+        Object.assign(errors, validateFields(rowFields ?? [], row, draft, fieldPath(key, i), t));
       });
       continue;
     }
     if (value == null || value === "") {
-      if (field.required && !draft && field.defaultValue === undefined) errors[key] = `${field.label} is required.`;
+      if (field.required && !draft && field.defaultValue === undefined) errors[key] = t("field.required", { label: field.label });
       continue;
     }
     if (typeof value === "string" && (field.type === "text" || field.type === "textarea")) {
-      if (field.minLength !== undefined && value.length < field.minLength) errors[key] = `Use at least ${field.minLength} characters.`;
-      else if (field.maxLength !== undefined && value.length > field.maxLength) errors[key] = `Use ${field.maxLength} characters or fewer.`;
+      if (field.minLength !== undefined && value.length < field.minLength) errors[key] = t("field.minLength", { min: field.minLength });
+      else if (field.maxLength !== undefined && value.length > field.maxLength) errors[key] = t("field.maxLength", { max: field.maxLength });
       else if (field.type === "text" && field.pattern) {
         try {
           if (!new RegExp(field.pattern.source, field.pattern.flags).test(value)) {
-            errors[key] = `${field.label} doesn't match the required format.`;
+            errors[key] = t("field.pattern", { label: field.label });
           }
         } catch {
           // Server validation still enforces the real RegExp if flags/source fail to reconstruct.
         }
       }
     }
-    if (field.type === "email" && (typeof value !== "string" || !EMAIL_RE.test(value))) errors[key] = "Enter a valid email address.";
+    if (field.type === "email" && (typeof value !== "string" || !EMAIL_RE.test(value))) errors[key] = t("field.email");
     if (field.type === "url") {
       let parsed: URL | null = null;
       try { parsed = new URL(String(value)); } catch { /* invalid */ }
-      if (!parsed) errors[key] = "Enter a full URL, like https://example.com.";
+      if (!parsed) errors[key] = t("field.url");
       else if (field.protocols && !field.protocols.includes(parsed.protocol.slice(0, -1).toLowerCase())) {
-        errors[key] = `Use a link starting with ${field.protocols.map((p) => `${p}:`).join(" or ")}`;
+        errors[key] = t("field.protocols", { protocols: field.protocols.map(p => p + ":").join(t("field.or")) });
       }
     }
     if (field.type === "date" && typeof value === "string") {
       const ok = field.time ? !Number.isNaN(Date.parse(value)) : DATE_RE.test(value);
       // Date-times compare as instants (bounds may carry offsets); dates compare as YYYY-MM-DD strings.
       const before = (a: string, b: string) => (field.time ? Date.parse(a) < Date.parse(b) : a < b);
-      if (!ok) errors[key] = field.time ? "Enter a valid date and time." : "Enter a valid date.";
-      else if (field.minDate && before(value, field.minDate)) errors[key] = `Choose ${formatBound(field.minDate, field.time)} or later.`;
-      else if (field.maxDate && before(field.maxDate, value)) errors[key] = `Choose ${formatBound(field.maxDate, field.time)} or earlier.`;
+      if (!ok) errors[key] = field.time ? t("field.datetime") : t("field.date");
+      else if (field.minDate && before(value, field.minDate)) errors[key] = t("field.minDate", { date: formatBound(field.minDate, field.time) });
+      else if (field.maxDate && before(field.maxDate, value)) errors[key] = t("field.maxDate", { date: formatBound(field.maxDate, field.time) });
     }
     if (field.type === "number") {
-      if (typeof value !== "number" || !Number.isFinite(value)) errors[key] = "Enter a valid number.";
-      else if (field.integer && !Number.isInteger(value)) errors[key] = "Enter a whole number.";
-      else if (field.min !== undefined && value < field.min) errors[key] = `Enter ${field.min} or more.`;
-      else if (field.max !== undefined && value > field.max) errors[key] = `Enter ${field.max} or less.`;
+      if (typeof value !== "number" || !Number.isFinite(value)) errors[key] = t("field.number");
+      else if (field.integer && !Number.isInteger(value)) errors[key] = t("field.integer");
+      else if (field.min !== undefined && value < field.min) errors[key] = t("field.minNumber", { min: field.min });
+      else if (field.max !== undefined && value > field.max) errors[key] = t("field.maxNumber", { max: field.max });
     }
   }
   return errors;
 }
 
-export function documentTitle(collection: ClientCollection, data: Record<string, unknown>): string {
+export function documentTitle(collection: ClientCollection, data: Record<string, unknown>, t: Translate = english): string {
   const title = collection.admin.useAsTitle ? data[collection.admin.useAsTitle] : undefined;
-  return typeof title === "string" && title.trim() ? title : `Untitled ${collection.labels.singular.toLowerCase()}`;
+  return typeof title === "string" && title.trim() ? title : t("field.untitled", { collection: collection.labels.singular.toLowerCase() });
 }

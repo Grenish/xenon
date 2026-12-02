@@ -1,8 +1,10 @@
 "use client";
+import { useMemo } from "react";
+import { useAdminLanguage, useTranslation } from "./language";
 import { Badge } from "../components/badge";
 import { cn } from "../lib/utils";
 
-const rtf = typeof Intl !== "undefined" ? new Intl.RelativeTimeFormat(undefined, { numeric: "auto" }) : null;
+const englishRelative = new Intl.RelativeTimeFormat("en", { numeric: "auto" });
 const UNITS: [Intl.RelativeTimeFormatUnit, number][] = [
   ["year", 31536000],
   ["month", 2592000],
@@ -13,16 +15,26 @@ const UNITS: [Intl.RelativeTimeFormatUnit, number][] = [
 ];
 
 /** "3 minutes ago", "yesterday", "just now". */
-export function timeAgo(iso: string, now = Date.now()): string {
+export function timeAgo(iso: string, now = Date.now(), relative = englishRelative, justNow = "just now"): string {
   const seconds = Math.round((new Date(iso).getTime() - now) / 1000);
   for (const [unit, size] of UNITS) {
-    if (Math.abs(seconds) >= size) return rtf?.format(Math.round(seconds / size), unit) ?? iso;
+    if (Math.abs(seconds) >= size) return relative.format(Math.round(seconds / size), unit);
   }
-  return "just now";
+  return justNow;
 }
 
-export function formatDate(iso: string): string {
-  return new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+export function useAdminDates() {
+  const { language, t } = useAdminLanguage();
+  return useMemo(() => {
+    let locale = "en";
+    try { locale = Intl.getCanonicalLocales(language)[0] ?? "en"; } catch { /* A custom dictionary may use a non-BCP-47 name. */ }
+    const relative = new Intl.RelativeTimeFormat(locale, { numeric: "auto" });
+    const date = new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" });
+    return {
+      timeAgo: (iso: string) => timeAgo(iso, Date.now(), relative, t("date.justNow")),
+      formatDate: (iso: string) => date.format(new Date(iso)),
+    };
+  }, [language, t]);
 }
 
 /** One status mark per document: a pale pill with an ink of the same hue. */
@@ -35,7 +47,8 @@ export function StatusBadge({
   changed?: boolean;
   className?: string;
 }) {
-  const label = status === "draft" ? "Draft" : changed ? "Unpublished changes" : "Published";
+  const tr = useTranslation();
+  const label = status === "draft" ? tr("format.draft") : changed ? tr("format.unpublishedChanges") : tr("common.published");
   const tone = status === "draft" ? "xe:bg-pill-draft xe:text-pill-draft-ink" : changed ? "xe:bg-pill-changed xe:text-pill-changed-ink" : "xe:bg-pill-live xe:text-pill-live-ink";
   const dot = status === "draft" ? "xe:bg-pill-draft-ink/45" : changed ? "xe:bg-warning" : "xe:bg-success";
   return (

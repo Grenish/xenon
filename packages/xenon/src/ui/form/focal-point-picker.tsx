@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslation } from "../admin/language";
 import { useRef, useState } from "react";
 import { RiFocus3Line, RiRestartLine } from "@remixicon/react";
 import { formatObjectPosition } from "../../core/image";
@@ -50,6 +51,7 @@ export function FocalPointPicker({
   height,
   blurDataURL,
 }: FocalPointPickerProps) {
+  const tr = useTranslation();
   const frameRef = useRef<HTMLDivElement>(null);
   const [dragging, setDragging] = useState(false);
 
@@ -98,9 +100,9 @@ export function FocalPointPicker({
         <div className="xe:flex xe:items-center xe:gap-2">
           <RiFocus3Line className="xe:size-4 xe:text-muted-foreground" aria-hidden />
           <div>
-            <h2 className="xe:text-[14px] xe:font-semibold">Focal point</h2>
+            <h2 className="xe:text-[14px] xe:font-semibold">{tr("focalPointPicker.focalPoint")}</h2>
             <p className="xe:text-xs xe:text-muted-foreground">
-              Click or drag on the image to keep the subject centered when cropped.
+              {tr("focalPointPicker.clickOrDragOnTheImageToKeepTheSubjectCentered")}
             </p>
           </div>
         </div>
@@ -116,7 +118,7 @@ export function FocalPointPicker({
             onClick={() => onChange({ x: 0.5, y: 0.5 })}
           >
             <RiRestartLine data-icon="inline-start" />
-            Reset center
+            {tr("focalPointPicker.resetCenter")}
           </Button>
         </div>
       </div>
@@ -127,7 +129,7 @@ export function FocalPointPicker({
             ref={frameRef}
             role="application"
             tabIndex={disabled ? -1 : 0}
-            aria-label={`Focal point picker, currently ${pct(value.x)} horizontal and ${pct(value.y)} vertical. Use arrow keys to adjust or 0 to reset.`}
+            aria-label={tr("focalPointPicker.focalPointPickerCurrentlyHorizontalAndVerticalUseArrowKeysTo", { value: pct(value.x), value2: pct(value.y) })}
             onKeyDown={onKeyDown}
             onPointerDown={(event) => {
               if (disabled || event.button !== 0) return;
@@ -195,7 +197,7 @@ export function FocalPointPicker({
         {/* Live crop previews */}
         <div className="xe:flex xe:flex-row xe:gap-3 xe:sm:flex-col">
           <div className="xe:flex xe:flex-1 xe:flex-col xe:gap-1">
-            <span className="xe:text-[11px] xe:font-medium xe:text-muted-foreground">Square (1:1)</span>
+            <span className="xe:text-[11px] xe:font-medium xe:text-muted-foreground">{tr("focalPointPicker.square11")}</span>
             <div className="xe:aspect-square xe:overflow-hidden xe:rounded xe:border xe:border-border xe:bg-muted">
               <img
                 src={src}
@@ -207,7 +209,7 @@ export function FocalPointPicker({
             </div>
           </div>
           <div className="xe:flex xe:flex-1 xe:flex-col xe:gap-1">
-            <span className="xe:text-[11px] xe:font-medium xe:text-muted-foreground">Wide (16:9)</span>
+            <span className="xe:text-[11px] xe:font-medium xe:text-muted-foreground">{tr("focalPointPicker.wide169")}</span>
             <div className="xe:aspect-video xe:overflow-hidden xe:rounded xe:border xe:border-border xe:bg-muted">
               <img
                 src={src}
@@ -225,7 +227,7 @@ export function FocalPointPicker({
         <div className="xe:flex xe:flex-wrap xe:items-center xe:gap-3 xe:border-t xe:border-border xe:pt-2.5 xe:text-xs xe:text-muted-foreground">
           {width && height ? (
             <span className="xe:tabular-nums">
-              {width} × {height}px
+              {width} × {height}{tr("focalPointPicker.px")}
             </span>
           ) : null}
           {blurDataURL ? (
@@ -235,7 +237,7 @@ export function FocalPointPicker({
                 alt=""
                 className="xe:size-4 xe:rounded-xs xe:border xe:border-border xe:object-cover"
               />
-              Blur placeholder ready
+              {tr("focalPointPicker.blurPlaceholderReady")}
             </span>
           ) : null}
         </div>

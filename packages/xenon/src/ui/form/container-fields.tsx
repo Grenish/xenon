@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslation } from "../admin/language";
 import { useState, type DragEvent, type ReactNode } from "react";
 import {
   RiAddLine,
@@ -69,6 +70,7 @@ interface RowListProps extends FieldInputProps {
 }
 
 function RowList(props: RowListProps) {
+  const tr = useTranslation();
   const rows = rowsOf(props.value);
   const disabled = !!(props.disabled || props.field.admin.readOnly);
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set());
@@ -118,19 +120,19 @@ function RowList(props: RowListProps) {
           {dropAt === index && dragging !== null ? <span aria-hidden="true" className="xe:absolute xe:-top-1.5 xe:right-0 xe:left-0 xe:h-0.5 xe:rounded xe:bg-primary" /> : null}
           {dropAt === index + 1 && index === rows.length - 1 && dragging !== null ? <span aria-hidden="true" className="xe:absolute xe:right-0 xe:-bottom-1.5 xe:left-0 xe:h-0.5 xe:rounded xe:bg-primary" /> : null}
           <div className="xe:flex xe:items-center xe:gap-1 xe:py-1.5 xe:pr-1.5 xe:pl-1">
-            {!disabled ? <span aria-hidden="true" title="Drag to reorder" className="xe:flex xe:size-7 xe:cursor-grab xe:items-center xe:justify-center xe:text-muted-foreground xe:active:cursor-grabbing"
+            {!disabled ? <span aria-hidden="true" title={tr("containerFields.dragToReorder")} className="xe:flex xe:size-7 xe:cursor-grab xe:items-center xe:justify-center xe:text-muted-foreground xe:active:cursor-grabbing"
               onPointerDown={() => setHandleArmed(row.id)} onPointerUp={() => setHandleArmed(null)}><RiDraggable className="xe:size-4" /></span> : null}
             <button type="button" className="xe:flex xe:min-w-0 xe:flex-1 xe:items-center xe:gap-1.5 xe:rounded-md xe:px-1 xe:py-1 xe:text-left xe:text-sm xe:outline-none xe:focus-visible:ring-[3px] xe:focus-visible:ring-ring"
               aria-expanded={!isCollapsed} onClick={() => toggle(row.id)}>
               {isCollapsed ? <RiArrowRightSLine className="xe:size-4 xe:shrink-0 xe:text-muted-foreground" /> : <RiArrowDownSLine className="xe:size-4 xe:shrink-0 xe:text-muted-foreground" />}
               <span className="xe:shrink-0 xe:font-medium">{title}</span>
               {summary ? <span className="xe:min-w-0 xe:truncate xe:text-muted-foreground">{summary}</span> : null}
-              {invalid ? <RiErrorWarningFill className="xe:size-4 xe:shrink-0 xe:text-destructive" aria-label="Has errors" /> : null}
+              {invalid ? <RiErrorWarningFill className="xe:size-4 xe:shrink-0 xe:text-destructive" aria-label={tr("containerFields.hasErrors")} /> : null}
             </button>
             {!disabled ? <>
-              <Button type="button" variant="ghost" size="icon-sm" aria-label={`Move ${title} up`} disabled={index === 0} onClick={() => update(moveRow(rows, index, index - 1))}><RiArrowUpLine /></Button>
-              <Button type="button" variant="ghost" size="icon-sm" aria-label={`Move ${title} down`} disabled={index === rows.length - 1} onClick={() => update(moveRow(rows, index, index + 1))}><RiArrowDownLine /></Button>
-              <Button type="button" variant="ghost" size="icon-sm" aria-label={`Remove ${title}`} onClick={() => update(rows.filter((r) => r.id !== row.id))}><RiDeleteBinLine /></Button>
+              <Button type="button" variant="ghost" size="icon-sm" aria-label={tr("containerFields.moveUp", { title })} disabled={index === 0} onClick={() => update(moveRow(rows, index, index - 1))}><RiArrowUpLine /></Button>
+              <Button type="button" variant="ghost" size="icon-sm" aria-label={tr("containerFields.moveDown", { title })} disabled={index === rows.length - 1} onClick={() => update(moveRow(rows, index, index + 1))}><RiArrowDownLine /></Button>
+              <Button type="button" variant="ghost" size="icon-sm" aria-label={tr("containerFields.remove", { title })} onClick={() => update(rows.filter((r) => r.id !== row.id))}><RiDeleteBinLine /></Button>
             </> : null}
           </div>
           {!isCollapsed ? <div className="xe:border-t xe:border-border xe:px-4 xe:py-4">
@@ -145,16 +147,18 @@ function RowList(props: RowListProps) {
 }
 
 export function ArrayField(props: FieldInputProps) {
+  const tr = useTranslation();
   const noun = props.field.labels?.singular ?? "Item";
   return <RowList {...props}
     describe={() => ({ fields: props.field.fields ?? [], noun })}
     emptyText={`No ${(props.field.labels?.plural ?? "items").toLowerCase()} yet.`}
     addControl={(add, atMax) => <Button type="button" variant="outline" size="sm" disabled={atMax} onClick={() => add(newArrayRow(props.field) as Row)}>
-      <RiAddLine data-icon="inline-start" />Add {noun.toLowerCase()}
+      <RiAddLine data-icon="inline-start" />{tr("containerFields.add")} {noun.toLowerCase()}
     </Button>} />;
 }
 
 export function BlocksField(props: FieldInputProps) {
+  const tr = useTranslation();
   const blocks = props.field.blocks ?? [];
   const bySlug = new Map<string, ClientBlock>(blocks.map((b) => [b.slug, b]));
   return <RowList {...props}
@@ -165,11 +169,11 @@ export function BlocksField(props: FieldInputProps) {
     emptyText="No blocks yet."
     addControl={(add, atMax) => blocks.length === 1
       ? <Button type="button" variant="outline" size="sm" disabled={atMax} onClick={() => add(newBlock(blocks[0]!) as Row)}>
-        <RiAddLine data-icon="inline-start" />Add {blocks[0]!.labels.singular.toLowerCase()}
+        <RiAddLine data-icon="inline-start" />{tr("containerFields.add")} {blocks[0]!.labels.singular.toLowerCase()}
       </Button>
       : <DropdownMenu>
         <DropdownMenuTrigger disabled={atMax} render={<Button type="button" variant="outline" size="sm" />}>
-          <RiAddLine data-icon="inline-start" />Add block<RiArrowDownSLine data-icon="inline-end" />
+          <RiAddLine data-icon="inline-start" />{tr("common.addBlock")}<RiArrowDownSLine data-icon="inline-end" />
         </DropdownMenuTrigger>
         <DropdownMenuContent>
           <DropdownMenuGroup>

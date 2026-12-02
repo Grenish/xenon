@@ -294,6 +294,28 @@ function buildTestConfig(mcpOptions?: McpServerOptions) {
 }
 
 describe("xenon-cms/mcp", () => {
+  it("advertises locales and round-trips exact and raw translations through document tools", async () => {
+    const config = defineConfig({
+      collections: [defineCollection({ slug: "stories", fields: { title: text({ required: true, localized: true }) } })],
+      localization: { locales: ["en", "fr", "de"], defaultLocale: "en" },
+      db: memoryAdapter(), auth: { secret: SECRET, baseURL: "http://localhost:3000", apiKeys: [{ key: "localization-test-key", role: "admin" }] },
+      mcp: mcpServer(),
+    });
+    const handler = createHandler(config);
+    const options = { token: "localization-test-key", protocolVersion: "2025-06-18" };
+    let id = 0;
+    const rpc = (method: string, params: unknown) => mcpRpc(handler, { jsonrpc: "2.0", id: ++id, method, params }, options);
+    const call = async (name: string, args: unknown) => toolResultPayload(await rpc("tools/call", { name, arguments: args }));
+    const list = await rpc("tools/list", {});
+    const tools = (list.json?.result as { tools: { name: string; inputSchema: Record<string, unknown> }[] }).tools;
+    expect(tools.find(t => t.name === "stories_get")?.inputSchema).toMatchObject({ properties: { locale: { enum: ["en", "fr", "de", "all"] }, fallbackLocale: {} } });
+    const created = await call("stories_create", { locale: "all", data: { title: { en: "One", fr: "Un" } } });
+    expect(created.isError).toBe(false);
+    const key = { id: (created.data as { id: string }).id, draft: true };
+    expect(await call("stories_get", { ...key, locale: "fr" })).toMatchObject({ data: { title: "Un" } });
+    expect(await call("stories_get", { ...key, locale: "de", fallbackLocale: false })).toMatchObject({ data: { title: null } });
+  });
+
   describe("authentication & HTTP headers", () => {
     it("returns 401 with WWW-Authenticate and private, no-store when no key is provided", async () => {
       const { handler } = buildTestConfig();

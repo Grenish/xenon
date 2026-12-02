@@ -12,7 +12,8 @@ export interface SlashItem {
   id: string;
   title: string;
   description: string;
-  group: "Basic blocks" | "Lists" | "Media" | "Blocks";
+  /** Translated group heading displayed above matching commands. */
+  group: string;
   keywords: string[];
   icon: ComponentType<{ className?: string }>;
   /** Runs after the "/query" text has been removed. */

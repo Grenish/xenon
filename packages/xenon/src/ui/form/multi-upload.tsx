@@ -1,5 +1,7 @@
 "use client";
 
+import type { Translate } from "../admin/messages";
+import { useTranslation } from "../admin/language";
 import { useEffect, useRef, useState } from "react";
 import {
   RiAlertLine,
@@ -63,10 +65,10 @@ export interface MultiUploadQueueProps {
 
 let seq = 0;
 
-function createQueueRow(file: File, collection: ClientCollection, imagesOnly?: boolean): QueueRow {
-  const fileError = validateQueuedFile(file, collection, { imagesOnly });
+function createQueueRow(file: File, collection: ClientCollection, tr: Translate, imagesOnly?: boolean): QueueRow {
+  const fileError = validateQueuedFile(file, collection, { imagesOnly }, tr);
   const data = prefillUploadData(collection, file.name);
-  const missing = fileError ? {} : missingRequiredFields(collection, data);
+  const missing = fileError ? {} : missingRequiredFields(collection, data, tr);
   const needsInput = !fileError && Object.keys(missing).length > 0;
   const previewUrl =
     typeof URL !== "undefined" && file.type.startsWith("image/") && file.type !== "image/svg+xml"
@@ -103,6 +105,7 @@ export function MultiUploadQueue({
   compact,
   uploadLabel,
 }: MultiUploadQueueProps) {
+  const tr = useTranslation();
   const { services } = useAdmin();
   const inputRef = useRef<HTMLInputElement>(null);
   const [rows, setRows] = useState<QueueRow[]>([]);
@@ -125,7 +128,7 @@ export function MultiUploadQueue({
     const list = Array.from(files);
     if (!list.length) return;
     const created = list.map((file) => {
-      const row = createQueueRow(file, collection, imagesOnly);
+      const row = createQueueRow(file, collection, tr, imagesOnly);
       if (row.previewUrl) previewUrlsRef.current.add(row.previewUrl);
       return row;
     });
@@ -171,7 +174,7 @@ export function MultiUploadQueue({
         for (const key of Object.keys(nextErrors)) {
           if (key === name || key.startsWith(`${name}.`)) delete nextErrors[key];
         }
-        const missing = row.fileError ? {} : missingRequiredFields(collection, nextData);
+        const missing = row.fileError ? {} : missingRequiredFields(collection, nextData, tr);
         const status: RowStatus = row.fileError
           ? "error"
           : Object.keys(missing).length > 0
@@ -194,7 +197,7 @@ export function MultiUploadQueue({
 
   async function uploadSingleRow(row: QueueRow): Promise<DocSummary | null> {
     if (row.fileError) return null;
-    const invalid = missingRequiredFields(collection, row.data);
+    const invalid = missingRequiredFields(collection, row.data, tr);
     if (Object.keys(invalid).length > 0) {
       setRows((prev) =>
         prev.map((r) =>
@@ -270,7 +273,7 @@ export function MultiUploadQueue({
     // Validate all rows up front so missing required fields expand immediately.
     const invalidById = new Map<string, Record<string, string>>();
     for (const row of pending) {
-      const invalid = missingRequiredFields(collection, row.data);
+      const invalid = missingRequiredFields(collection, row.data, tr);
       if (Object.keys(invalid).length > 0) invalidById.set(row.id, invalid);
     }
     if (invalidById.size > 0) {
@@ -288,7 +291,7 @@ export function MultiUploadQueue({
         }),
       );
       if (invalidById.size === pending.length) {
-        toast.error("Fill in the required fields highlighted below before uploading.");
+        toast.error(tr("multiUpload.fillInTheRequiredFieldsHighlightedBelowBeforeUploading"));
         return;
       }
     }
@@ -306,11 +309,11 @@ export function MultiUploadQueue({
         else failedCount++;
       }
       if (uploaded.length > 0) {
-        toast.success(uploaded.length === 1 ? "File uploaded" : `${uploaded.length} files uploaded`);
+        toast.success(uploaded.length === 1 ? tr("multiUpload.fileUploaded") : tr("multiUpload.filesUploaded", { length: uploaded.length }));
         onBatchComplete?.(uploaded);
       }
       if (failedCount > 0) {
-        toast.error(failedCount === 1 ? "1 file failed to upload" : `${failedCount} files failed to upload`);
+        toast.error(failedCount === 1 ? tr("multiUpload.1FileFailedToUpload") : tr("multiUpload.filesFailedToUpload", { failedCount }));
       }
     } finally {
       setRunning(false);
@@ -323,7 +326,7 @@ export function MultiUploadQueue({
     try {
       const summary = await uploadSingleRow(row);
       if (summary) {
-        toast.success("File uploaded");
+        toast.success(tr("multiUpload.fileUploaded"));
         onBatchComplete?.([summary]);
       }
     } finally {
@@ -359,7 +362,7 @@ export function MultiUploadQueue({
           type="file"
           multiple
           className="xe:sr-only"
-          aria-label="Choose files to upload"
+          aria-label={tr("multiUpload.chooseFilesToUpload")}
           disabled={running}
           accept={accept}
           onChange={(event) => {
@@ -370,13 +373,13 @@ export function MultiUploadQueue({
         <div className="xe:flex xe:flex-wrap xe:items-center xe:justify-center xe:gap-3">
           <RiUploadCloud2Line className="xe:size-6 xe:text-muted-foreground" aria-hidden />
           <div className="xe:text-left">
-            <p className="xe:text-sm xe:font-medium">Drop files here to upload</p>
+            <p className="xe:text-sm xe:font-medium">{tr("multiUpload.dropFilesHereToUpload")}</p>
             <p className="xe:text-xs xe:text-muted-foreground">
-              Add one or more {imagesOnly ? "images" : "files"} — titles are prefilled from each filename.
+              {tr("multiUpload.addOneOrMore")} {imagesOnly ? tr("multiUpload.images") : tr("multiUpload.files")} {tr("multiUpload.titlesArePrefilledFromEachFilename")}
             </p>
           </div>
           <Button type="button" variant="outline" size="sm" disabled={running} onClick={() => inputRef.current?.click()}>
-            Choose files
+            {tr("multiUpload.chooseFiles")}
           </Button>
         </div>
       </div>
@@ -385,7 +388,7 @@ export function MultiUploadQueue({
         <div className="xe:flex xe:flex-col xe:gap-2">
           <ul className="xe:flex xe:flex-col xe:gap-2">
             {rows.map((row) => {
-              const missingKeys = row.fileError ? [] : Object.keys(missingRequiredFields(collection, row.data));
+              const missingKeys = row.fileError ? [] : Object.keys(missingRequiredFields(collection, row.data, tr));
               const showAllFields = row.expanded && missingKeys.length === 0;
               const inlineFields = showAllFields
                 ? visibleFields
@@ -421,25 +424,25 @@ export function MultiUploadQueue({
                       <p className="xe:truncate xe:text-sm xe:font-medium">{row.file.name}</p>
                       <div className="xe:flex xe:flex-wrap xe:items-center xe:gap-2 xe:text-xs xe:text-muted-foreground">
                         <span>{formatBytes(row.file.size)}</span>
-                        {row.status === "ready" ? <span>· Ready</span> : null}
+                        {row.status === "ready" ? <span>{tr("multiUpload.ready")}</span> : null}
                         {row.status === "needs-input" ? (
                           <span className="xe:font-medium xe:text-amber-600 xe:dark:text-amber-400">
-                            · Missing required fields
+                            {tr("multiUpload.missingRequiredFields")}
                           </span>
                         ) : null}
                         {row.status === "uploading" ? (
                           <span className="xe:inline-flex xe:items-center xe:gap-1 xe:text-foreground">
-                            · <Spinner /> Uploading {row.progress}%
+                            · <Spinner /> {tr("multiUpload.uploading")} {row.progress}%
                           </span>
                         ) : null}
                         {row.status === "done" ? (
                           <span className="xe:inline-flex xe:items-center xe:gap-1 xe:font-medium xe:text-emerald-600 xe:dark:text-emerald-400">
-                            · <RiCheckLine className="xe:size-3.5" /> Uploaded
+                            · <RiCheckLine className="xe:size-3.5" /> {tr("multiUpload.uploaded")}
                           </span>
                         ) : null}
                         {row.status === "error" ? (
                           <span className="xe:inline-flex xe:items-center xe:gap-1 xe:font-medium xe:text-destructive">
-                            · <RiAlertLine className="xe:size-3.5" /> {row.errorMessage ?? "Upload failed"}
+                            · <RiAlertLine className="xe:size-3.5" /> {row.errorMessage ?? tr("multiUpload.uploadFailed")}
                           </span>
                         ) : null}
                       </div>
@@ -455,7 +458,7 @@ export function MultiUploadQueue({
                           aria-expanded={row.expanded}
                         >
                           <RiEditLine data-icon="inline-start" />
-                          {row.expanded ? "Hide" : "Details"}
+                          {row.expanded ? tr("multiUpload.hide") : tr("common.details")}
                         </Button>
                       ) : null}
                       {row.status === "error" && !row.fileError ? (
@@ -467,14 +470,14 @@ export function MultiUploadQueue({
                           onClick={() => void retryRow(row)}
                         >
                           <RiRefreshLine data-icon="inline-start" />
-                          Retry
+                          {tr("common.retry")}
                         </Button>
                       ) : null}
                       <Button
                         type="button"
                         variant="ghost"
                         size="icon-xs"
-                        aria-label={`Remove ${row.file.name}`}
+                        aria-label={tr("multiUpload.remove", { name: row.file.name })}
                         disabled={row.status === "uploading"}
                         onClick={() => removeRow(row.id)}
                       >
@@ -486,7 +489,7 @@ export function MultiUploadQueue({
                   {row.status === "uploading" ? (
                     <div
                       role="progressbar"
-                      aria-label={`Uploading ${row.file.name}`}
+                      aria-label={tr("multiUpload.uploading2", { name: row.file.name })}
                       aria-valuemin={0}
                       aria-valuemax={100}
                       aria-valuenow={row.progress}
@@ -525,14 +528,14 @@ export function MultiUploadQueue({
             <div className="xe:flex xe:items-center xe:gap-2">
               {doneCount > 0 ? (
                 <Button type="button" variant="ghost" size="sm" disabled={running} onClick={clearCompleted}>
-                  Clear completed ({doneCount})
+                  {tr("multiUpload.clearCompleted")}{doneCount})
                 </Button>
               ) : null}
             </div>
             {actionableCount > 0 ? (
               <Button type="button" disabled={running} onClick={() => void uploadAll()}>
                 {running ? <Spinner /> : <RiUploadCloud2Line data-icon="inline-start" />}
-                {uploadLabel ?? (actionableCount === 1 ? "Upload file" : `Upload ${actionableCount} files`)}
+                {uploadLabel ?? (actionableCount === 1 ? tr("multiUpload.uploadFile") : tr("multiUpload.uploadFiles", { actionableCount }))}
               </Button>
             ) : null}
           </div>

@@ -63,6 +63,8 @@ async function AdminPageContent({ config, action, params, searchParams }: AdminP
   const renderShell = (children: ReactNode) => (
     <NextAdminRouter>
       <AdminRoot
+        localization={payload.shell.localization}
+        translations={payload.shell.translations}
         theme={payload.shell.theme}
         basePath={payload.shell.basePath}
         apiPath={payload.shell.apiPath}

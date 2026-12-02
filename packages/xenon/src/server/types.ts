@@ -1,6 +1,8 @@
 /**
  * Local API surface (CONTRACTS §3). The REST handler and the admin UI build on this interface only.
  */
+import type { LocaleResult } from "../core/localized-types";
+import type { LocaleOptions } from "../core/localization";
 import type { PaginatedResult, StoredFile, VersionAuthor, VersionKind, Where } from "../adapters/types";
 import type { AuditLogEntry } from "./audit";
 import type { MediaReference, MediaReferencesOptions, MediaReferencesResult } from "./media-refs";
@@ -95,7 +97,7 @@ export interface CreateXenonOptions {
 }
 
 /** Common per-call options. */
-export interface CallContext {
+export interface CallContext extends LocaleOptions {
   /** Acting user; used when `overrideAccess` is `false`. */
   user?: XenonUser | null;
   /** Skip access control. Default `true` for the Local API, `false` in REST. */
@@ -117,6 +119,10 @@ export type QueryDocOf<Cfg, S extends Slug<Cfg>, Sel = undefined, Pop = undefine
 
 type SelectArg<Cfg, S extends Slug<Cfg>> = string extends S ? RuntimeSelect : SelectInput<Coll<Cfg, S>>;
 type PopulateArg<Cfg, S extends Slug<Cfg>> = string extends S ? RuntimePopulate : PopulateInput<Cfg, S>;
+
+type ContentLocaleArg = string | undefined;
+type LocalDoc<Cfg, S extends Slug<Cfg>, L> = LocaleResult<Cfg, Coll<Cfg, S>, DocOf<Cfg, S>, L>;
+type LocalGlobal<Cfg, S extends GSlug<Cfg>, L> = LocaleResult<Cfg, Glob<Cfg, S>, GlobalDocOf<Cfg, S>, L>;
 
 type GSlug<Cfg> = GlobalSlug<Cfg> & string;
 type Glob<Cfg, S extends GSlug<Cfg>> = GlobalBySlug<Cfg, S> extends infer G extends AnyGlobal ? G : never;
@@ -146,9 +152,10 @@ export interface GetGlobalOptions<
   populate?: Pop;
 }
 
-export interface UpdateGlobalOptions<Cfg, S extends GSlug<Cfg>> extends CallContext {
+export interface UpdateGlobalOptions<Cfg, S extends GSlug<Cfg>, L extends ContentLocaleArg = undefined> extends CallContext {
+  locale?: L;
   slug: S;
-  data: InferGlobalUpdateInput<Glob<Cfg, S>> | InferGlobalDraftInput<Glob<Cfg, S>>;
+  data: LocaleResult<Cfg, Glob<Cfg, S>, InferGlobalUpdateInput<Glob<Cfg, S>> | InferGlobalDraftInput<Glob<Cfg, S>>, NoInfer<L>>;
   draft?: boolean;
   /**
    * Optimistic concurrency: the `updatedAt` of the version the caller edited. When the global has
@@ -225,10 +232,11 @@ export interface UploadFile {
   type: string;
 }
 
-export interface CreateOptions<Cfg, S extends Slug<Cfg>> extends CallContext {
+export interface CreateOptions<Cfg, S extends Slug<Cfg>, L extends ContentLocaleArg = undefined> extends CallContext {
+  locale?: L;
   collection: S;
   /** Validated in `draft` mode when `draft: true`, otherwise `create` mode. */
-  data: InferCreateInput<Coll<Cfg, S>> | InferDraftInput<Coll<Cfg, S>>;
+  data: LocaleResult<Cfg, Coll<Cfg, S>, InferCreateInput<Coll<Cfg, S>> | InferDraftInput<Coll<Cfg, S>>, NoInfer<L>>;
   draft?: boolean;
   /** Required for upload collections. */
   file?: UploadFile;
@@ -241,10 +249,11 @@ export interface CreateOptions<Cfg, S extends Slug<Cfg>> extends CallContext {
   slug?: string | null;
 }
 
-export interface UpdateOptions<Cfg, S extends Slug<Cfg>> extends CallContext {
+export interface UpdateOptions<Cfg, S extends Slug<Cfg>, L extends ContentLocaleArg = undefined> extends CallContext {
+  locale?: L;
   collection: S;
   id: string;
-  data: InferUpdateInput<Coll<Cfg, S>> | InferDraftInput<Coll<Cfg, S>>;
+  data: LocaleResult<Cfg, Coll<Cfg, S>, InferUpdateInput<Coll<Cfg, S>> | InferDraftInput<Coll<Cfg, S>>, NoInfer<L>>;
   draft?: boolean;
   /** Replace the stored file (upload collections). */
   file?: UploadFile;
@@ -272,12 +281,13 @@ export interface ByIdOptions<Cfg, S extends Slug<Cfg>> extends CallContext {
   id: string;
 }
 
-export interface DuplicateOptions<Cfg, S extends Slug<Cfg>> extends CallContext {
+export interface DuplicateOptions<Cfg, S extends Slug<Cfg>, L extends ContentLocaleArg = undefined> extends CallContext {
+  locale?: L;
   collection: S;
   /** The document to copy. */
   id: string;
   /** Values to change on the copy (e.g. a new title), merged like an `update`. */
-  data?: InferUpdateInput<Coll<Cfg, S>>;
+  data?: LocaleResult<Cfg, Coll<Cfg, S>, InferUpdateInput<Coll<Cfg, S>>, NoInfer<L>>;
 }
 
 /* ------------------------------- Versions (#15) ------------------------------- */
@@ -386,14 +396,15 @@ export interface PresignUploadOutput {
   url: string;
 }
 
-export interface CompleteUploadOptions<Cfg, S extends Slug<Cfg>> extends CallContext {
+export interface CompleteUploadOptions<Cfg, S extends Slug<Cfg>, L extends ContentLocaleArg = undefined> extends CallContext {
+  locale?: L;
   collection: S;
   /** Signed upload token returned by `presignUpload` / `POST /{api}/{collection}/_presign`. */
   token: string;
   /** Optional explicit storage key check (must match the signed token when provided). */
   key?: string;
   /** Document field values (validated identically to `create` / `update`). */
-  data: InferCreateInput<Coll<Cfg, S>> | InferUpdateInput<Coll<Cfg, S>>;
+  data: LocaleResult<Cfg, Coll<Cfg, S>, InferCreateInput<Coll<Cfg, S>> | InferUpdateInput<Coll<Cfg, S>>, NoInfer<L>>;
   /** Document ID when replacing an existing upload document's file (must match the signed token). */
   id?: string;
   /** Optimistic concurrency guard when replacing an existing document. */
@@ -422,48 +433,51 @@ export interface XenonInstance<Cfg extends XenonConfig = XenonConfig> {
     S extends Slug<Cfg>,
     const Sel extends SelectArg<Cfg, S> | undefined = undefined,
     const Pop extends PopulateArg<Cfg, S> | undefined = undefined,
+    const L extends ContentLocaleArg = undefined,
   >(
-    options: FindOptions<Cfg, S, Sel, Pop>,
-  ): Promise<PaginatedResult<QueryDocOf<Cfg, S, Sel, Pop>>>;
+    options: FindOptions<Cfg, S, Sel, Pop> & { locale?: L },
+  ): Promise<PaginatedResult<LocaleResult<Cfg, Coll<Cfg, S>, QueryDocOf<Cfg, S, Sel, Pop>, L>>>;
   findById<
     S extends Slug<Cfg>,
     const Sel extends SelectArg<Cfg, S> | undefined = undefined,
     const Pop extends PopulateArg<Cfg, S> | undefined = undefined,
+    const L extends ContentLocaleArg = undefined,
   >(
-    options: FindByIdOptions<Cfg, S, Sel, Pop>,
-  ): Promise<QueryDocOf<Cfg, S, Sel, Pop> | null>;
+    options: FindByIdOptions<Cfg, S, Sel, Pop> & { locale?: L },
+  ): Promise<LocaleResult<Cfg, Coll<Cfg, S>, QueryDocOf<Cfg, S, Sel, Pop>, L> | null>;
   findBySlug<
     S extends Slug<Cfg>,
     const Sel extends SelectArg<Cfg, S> | undefined = undefined,
     const Pop extends PopulateArg<Cfg, S> | undefined = undefined,
+    const L extends ContentLocaleArg = undefined,
   >(
-    options: FindBySlugOptions<Cfg, S, Sel, Pop>,
-  ): Promise<QueryDocOf<Cfg, S, Sel, Pop> | null>;
-  create<S extends Slug<Cfg>>(options: CreateOptions<Cfg, S>): Promise<DocOf<Cfg, S>>;
+    options: FindBySlugOptions<Cfg, S, Sel, Pop> & { locale?: L },
+  ): Promise<LocaleResult<Cfg, Coll<Cfg, S>, QueryDocOf<Cfg, S, Sel, Pop>, L> | null>;
+  create<S extends Slug<Cfg>, const L extends ContentLocaleArg = undefined>(options: CreateOptions<Cfg, S, L>): Promise<LocalDoc<Cfg, S, L>>;
   /** Throws `XenonError("NOT_FOUND")`. */
-  update<S extends Slug<Cfg>>(options: UpdateOptions<Cfg, S>): Promise<DocOf<Cfg, S>>;
-  unpublish<S extends Slug<Cfg>>(options: ByIdOptions<Cfg, S>): Promise<DocOf<Cfg, S>>;
+  update<S extends Slug<Cfg>, const L extends ContentLocaleArg = undefined>(options: UpdateOptions<Cfg, S, L>): Promise<LocalDoc<Cfg, S, L>>;
+  unpublish<S extends Slug<Cfg>, const L extends ContentLocaleArg = undefined>(options: ByIdOptions<Cfg, S> & { locale?: L }): Promise<LocalDoc<Cfg, S, L>>;
   /**
    * Returns the deleted document. Collections with `trash` move it to the trash instead (it stops
    * appearing in reads and can be restored). Throws `XenonError("NOT_FOUND")`.
    */
-  delete<S extends Slug<Cfg>>(options: ByIdOptions<Cfg, S>): Promise<DocOf<Cfg, S>>;
+  delete<S extends Slug<Cfg>, const L extends ContentLocaleArg = undefined>(options: ByIdOptions<Cfg, S> & { locale?: L }): Promise<LocalDoc<Cfg, S, L>>;
   /** Brings a document back from the trash (`update` access). Returns its working copy. */
-  restore<S extends Slug<Cfg>>(options: ByIdOptions<Cfg, S>): Promise<DocOf<Cfg, S>>;
+  restore<S extends Slug<Cfg>, const L extends ContentLocaleArg = undefined>(options: ByIdOptions<Cfg, S> & { locale?: L }): Promise<LocalDoc<Cfg, S, L>>;
   /** Deletes a document for good, from the trash or not (`delete` access), with its file and versions. */
-  purge<S extends Slug<Cfg>>(options: ByIdOptions<Cfg, S>): Promise<DocOf<Cfg, S>>;
+  purge<S extends Slug<Cfg>, const L extends ContentLocaleArg = undefined>(options: ByIdOptions<Cfg, S> & { locale?: L }): Promise<LocalDoc<Cfg, S, L>>;
   /**
    * Copies a document into a new one (a draft when the collection uses drafts) through `create`.
    * Values of `unique` fields are left out, and the slug is generated afresh. Not for upload collections.
    */
-  duplicate<S extends Slug<Cfg>>(options: DuplicateOptions<Cfg, S>): Promise<DocOf<Cfg, S>>;
+  duplicate<S extends Slug<Cfg>, const L extends ContentLocaleArg = undefined>(options: DuplicateOptions<Cfg, S, L>): Promise<LocalDoc<Cfg, S, L>>;
 
   /** A document's versions, newest first (collections with `versions`). Needs draft read access. */
-  findVersions<S extends Slug<Cfg>>(options: FindVersionsOptions<Cfg, S>): Promise<PaginatedResult<DocumentVersion<DocOf<Cfg, S>>>>;
+  findVersions<S extends Slug<Cfg>, const L extends ContentLocaleArg = undefined>(options: FindVersionsOptions<Cfg, S> & { locale?: L }): Promise<PaginatedResult<DocumentVersion<LocalDoc<Cfg, S, L>>>>;
   /** One version by its id, or `null`. */
-  findVersionById<S extends Slug<Cfg>>(options: ByIdOptions<Cfg, S>): Promise<DocumentVersion<DocOf<Cfg, S>> | null>;
+  findVersionById<S extends Slug<Cfg>, const L extends ContentLocaleArg = undefined>(options: ByIdOptions<Cfg, S> & { locale?: L }): Promise<DocumentVersion<LocalDoc<Cfg, S, L>> | null>;
   /** Restore a version (by version id) onto its document; runs as an `update` (hooks, access, onChange). */
-  restoreVersion<S extends Slug<Cfg>>(options: RestoreVersionOptions<Cfg, S>): Promise<DocOf<Cfg, S>>;
+  restoreVersion<S extends Slug<Cfg>, const L extends ContentLocaleArg = undefined>(options: RestoreVersionOptions<Cfg, S> & { locale?: L }): Promise<LocalDoc<Cfg, S, L>>;
 
   /** A document's pending schedule (draft-enabled collections). */
   getSchedule<S extends Slug<Cfg>>(options: ByIdOptions<Cfg, S>): Promise<DocumentSchedule>;
@@ -485,13 +499,14 @@ export interface XenonInstance<Cfg extends XenonConfig = XenonConfig> {
     S extends GSlug<Cfg>,
     const Sel extends SelectGlobalArg<Cfg, S> | undefined = undefined,
     const Pop extends PopulateGlobalArg<Cfg, S> | undefined = undefined,
+    const L extends ContentLocaleArg = undefined,
   >(
-    options: GetGlobalOptions<Cfg, S, Sel, Pop>,
-  ): Promise<QueryGlobalDocOf<Cfg, S, Sel, Pop> | null>;
+    options: GetGlobalOptions<Cfg, S, Sel, Pop> & { locale?: L },
+  ): Promise<LocaleResult<Cfg, Glob<Cfg, S>, QueryGlobalDocOf<Cfg, S, Sel, Pop>, L> | null>;
   /** Create (first write) or update a singleton global document. */
-  updateGlobal<S extends GSlug<Cfg>>(options: UpdateGlobalOptions<Cfg, S>): Promise<GlobalDocOf<Cfg, S>>;
+  updateGlobal<S extends GSlug<Cfg>, const L extends ContentLocaleArg = undefined>(options: UpdateGlobalOptions<Cfg, S, L>): Promise<LocalGlobal<Cfg, S, L>>;
   /** Unpublish a singleton global document (requires drafts enabled). */
-  unpublishGlobal<S extends GSlug<Cfg>>(options: UnpublishGlobalOptions<Cfg, S>): Promise<GlobalDocOf<Cfg, S>>;
+  unpublishGlobal<S extends GSlug<Cfg>, const L extends ContentLocaleArg = undefined>(options: UnpublishGlobalOptions<Cfg, S> & { locale?: L }): Promise<LocalGlobal<Cfg, S, L>>;
 
   /** BetterAuth instance; `null` if the config has no `db`. */
   getAuth(): Promise<XenonAuth | null>;
@@ -523,7 +538,7 @@ export interface XenonInstance<Cfg extends XenonConfig = XenonConfig> {
    * Verify a presigned upload via `HEAD` + Range `GET` (size, magic bytes, active-content block, image dimensions)
    * and create (or replace, when `id` is bound) the document record. Deletes the object immediately on any failure.
    */
-  completeUpload<S extends Slug<Cfg>>(options: CompleteUploadOptions<Cfg, S>): Promise<DocOf<Cfg, S>>;
+  completeUpload<S extends Slug<Cfg>, const L extends ContentLocaleArg = undefined>(options: CompleteUploadOptions<Cfg, S, L>): Promise<LocalDoc<Cfg, S, L>>;
   /**
    * Lists non-trashed collection documents and globals referencing an upload asset across
    * `media` fields, `relation` fields targeting the upload collection, and `richText` nodes (#25).

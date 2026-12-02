@@ -1,3 +1,5 @@
+import type { LocaleResult } from "./localized-types";
+import { localesOf, storageContainer, optionalTranslation, validationSiblings, type LocalizationConfig } from "./localization";
 import { z } from "zod";
 import { evaluateCondition } from "./condition";
 import { newRowId } from "./row-id";
@@ -331,8 +333,9 @@ export function validateFieldValue(field: Field, value: unknown): string | null 
 }
 
 function fieldSchema(field: Field, mode: ValidationMode): z.ZodType {
-  const base = fieldValueSchema(field, mode);
-  if (mode === "draft") return base.nullable().optional();
+  const secondary = optionalTranslation(field);
+  const base = fieldValueSchema(field, secondary ? "draft" : mode);
+  if (mode === "draft" || secondary) return base.nullable().optional();
   if (field.required || (field.type === "group" && hasRequiredFields(field.fields))) {
     return mode === "update" ? base.optional() : base;
   }
@@ -360,6 +363,7 @@ function applyDefaults(fields: Record<string, Field>, mode: ValidationMode, inpu
   if (typeof input !== "object" || input === null || Array.isArray(input)) return input;
   const out: Record<string, unknown> = { ...(input as Record<string, unknown>) };
   for (const [key, field] of Object.entries(fields)) {
+    if (optionalTranslation(field)) continue;
     const fallback = field.defaultValue !== undefined ? field.defaultValue : containerDefault(field);
     if (fallback === undefined) continue;
     const v = out[key];
@@ -417,8 +421,9 @@ export function fieldsSchema(fieldsMap: FieldsMap, mode: ValidationMode, extras:
       const out: Record<string, unknown> = parsed.success ? { ...(parsed.data as Record<string, unknown>) } : {};
       const hiddenKeys = new Set<string>();
       if (record) {
+        const siblings = conditional.size ? validationSiblings(fields, record) : record;
         for (const [key, rule] of conditional) {
-          const shown = evaluateCondition(rule.condition, record);
+          const shown = evaluateCondition(rule.condition, siblings);
           if (!shown) hiddenKeys.add(key);
           const result = (shown ? rule.shown : rule.hidden).safeParse(record[key]);
           if (result.success) {
@@ -454,31 +459,34 @@ export function fieldsSchema(fieldsMap: FieldsMap, mode: ValidationMode, extras:
 
 const schemaCache = new WeakMap<AnyCollection, Map<ValidationMode, z.ZodType>>();
 
+type ValidatedCollection<C extends AnyCollection, M extends ValidationMode, L> = LocaleResult<unknown, C, ModeOutput<C, M>, L extends LocalizationConfig ? "all" : undefined>;
+
 /**
  * Builds (and caches) a Zod schema for a collection's input data.
  * Unknown keys — including managed upload fields — are rejected.
  */
-export function buildCollectionSchema<C extends AnyCollection, M extends ValidationMode>(
+export function buildCollectionSchema<C extends AnyCollection, M extends ValidationMode, L extends LocalizationConfig | undefined = undefined>(
   collection: C,
-  options: { mode: M },
-): z.ZodType<ModeOutput<C, M>> {
+  options: { mode: M; localization?: L },
+): z.ZodType<ValidatedCollection<C, M, L>> {
   const { mode } = options;
+  collection = storageContainer(collection, localesOf(options.localization));
   let byMode = schemaCache.get(collection);
   const cached = byMode?.get(mode);
-  if (cached) return cached as z.ZodType<ModeOutput<C, M>>;
+  if (cached) return cached as z.ZodType<ValidatedCollection<C, M, L>>;
 
   const schema = fieldsSchema(collection.fields, mode);
   if (!byMode) schemaCache.set(collection, (byMode = new Map()));
   byMode.set(mode, schema);
-  return schema as unknown as z.ZodType<ModeOutput<C, M>>;
+  return schema as unknown as z.ZodType<ValidatedCollection<C, M, L>>;
 }
 
 /** Validates input data for a collection. Never throws for invalid data. */
-export function validateCollectionData<C extends AnyCollection, M extends ValidationMode>(
+export function validateCollectionData<C extends AnyCollection, M extends ValidationMode, L extends LocalizationConfig | undefined = undefined>(
   collection: C,
   input: unknown,
-  options: { mode: M },
-): ValidationResult<ModeOutput<C, M>> {
+  options: { mode: M; localization?: L },
+): ValidationResult<ValidatedCollection<C, M, L>> {
   const result = buildCollectionSchema(collection, options).safeParse(input);
   if (result.success) return { success: true, data: result.data };
   return {

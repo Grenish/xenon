@@ -1,4 +1,5 @@
 "use client";
+import { useTranslation } from "./language";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from "react";
 import type { PresenceLocation, PresencePeer, PresenceSnapshot, PresenceUser } from "../../adapters/types";
 import { GLOBALS_COLLECTION } from "../../core/types";
@@ -338,9 +339,10 @@ export function displayName(user: PresenceUser): string {
 }
 
 export function PersonAvatar({ user, editing, size = "md", className }: { user: PresenceUser; editing?: boolean; size?: "sm" | "md"; className?: string }) {
+  const tr = useTranslation();
   return (
     <span
-      title={editing ? `${displayName(user)} is editing` : displayName(user)}
+      title={editing ? tr("presence.isEditing", { value: displayName(user) }) : displayName(user)}
       style={{ ["--xe-h" as string]: hue(user.id) }}
       className={cn(
         "xe:inline-grid xe:shrink-0 xe:place-items-center xe:rounded-full xe:font-semibold xe:ring-2 xe:ring-background",
@@ -385,15 +387,16 @@ export function dedupe(peers: PresencePeer[]): PresencePeer[] {
 
 /** Others on one document (list rows, dashboard rows). Renders nothing when nobody is there. */
 export function DocPeers({ collection, id }: { collection: string; id: string }) {
+  const tr = useTranslation();
   const { user } = useAdmin();
   const { snapshot } = usePresence();
   const peers = snapshot ? peersAt(snapshot.peers, collection, id).filter((p) => p.user.id !== user.id) : [];
   if (!peers.length) return null;
   const editor = peers.find((p) => p.editing);
   return (
-    <span className="xe:inline-flex xe:items-center xe:gap-1.5 xe:align-middle" aria-label={editor ? `${displayName(editor.user)} is editing` : `${dedupe(peers).map((p) => displayName(p.user)).join(", ")} viewing`}>
+    <span className="xe:inline-flex xe:items-center xe:gap-1.5 xe:align-middle" aria-label={editor ? tr("presence.isEditing", { value: displayName(editor.user) }) : tr("presence.viewing", { value: dedupe(peers).map((p) => displayName(p.user)).join(", ") })}>
       <AvatarStack peers={peers} max={3} size="sm" />
-      {editor ? <span className="xe:text-xs xe:text-muted-foreground">editing</span> : null}
+      {editor ? <span className="xe:text-xs xe:text-muted-foreground">{tr("presence.editing")}</span> : null}
     </span>
   );
 }

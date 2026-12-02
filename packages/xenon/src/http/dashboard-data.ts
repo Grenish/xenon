@@ -1,3 +1,5 @@
+import { localeQuery } from "../adapters/locale-query";
+import { localesOf, projectLocales } from "../core/localization";
 import { summarizeRecords, workingData } from "../adapters/summary";
 import type { CollectionSummary, DocumentRecord, SummarizeArgs, Where } from "../adapters/types";
 import { evaluateAccess } from "../server/access";
@@ -25,6 +27,7 @@ const FILE_KEY = "_file";
  * edit history, so activity is "documents by last-edited day" and "documents created per day".
  */
 export async function loadDashboard(xenon: XenonInstance, config: XenonConfig, user: XenonUser): Promise<DashboardData> {
+  const loc = localesOf(config.localization);
   const since = new Date(Date.now() - ACTIVITY_DAYS * 86_400_000);
   const edited: string[] = [];
   const created: string[] = [];
@@ -53,10 +56,12 @@ export async function loadDashboard(xenon: XenonInstance, config: XenonConfig, u
     }, rule === true ? undefined : rule);
     // Field-level read access: titles never show a field the user can't read.
     const readable = async (record: DocumentRecord): Promise<DocumentRecord> => {
-      if (!hasFieldAccess(collection.fields)) return record;
-      const data = structuredClone(workingData(record));
+      if (!loc && !hasFieldAccess(collection.fields)) return record;
+      const data = projectLocales(collection.fields, structuredClone(workingData(record)), loc, {});
+      if (!hasFieldAccess(collection.fields)) return { ...record, data, draftData: record.draftData ? data : null };
       const denied = await deniedFields(collection.fields, "read", { user, id: record.id, doc: { id: record.id, ...data } });
-      return { ...record, data: stripFields(collection.fields, data, denied), draftData: null };
+      const visible = stripFields(collection.fields, data, denied);
+      return { ...record, data: visible, draftData: record.draftData ? visible : null };
     };
     summary.recent = await Promise.all(summary.recent.map(readable));
     summary.attention = await Promise.all(summary.attention.map(readable));
@@ -104,7 +109,9 @@ async function summarize(config: XenonConfig, args: SummarizeArgs, where?: Where
   if (!db) return summarizeRecords([], args);
   // A row-level rule needs the filtered rows; the adapter's aggregate fast path covers whole collections only.
   if (db.summarize && !where) return db.summarize(args);
-  return summarizeRecords((await db.find({ collection: args.collection, source: "draft", where, limit: 0 })).docs, args);
+  const fields = config.collections.find(c => c.slug === args.collection)?.fields;
+  const localization = fields && localeQuery(fields, localesOf(config.localization), {});
+  return summarizeRecords((await db.find({ collection: args.collection, source: "draft", where, localization, limit: 0 })).docs, args);
 }
 
 /** The file's current public URL, derived like `toDoc()` does (so a changed `publicUrl`/`baseUrl` applies). */

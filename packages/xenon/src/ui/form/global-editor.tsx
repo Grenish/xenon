@@ -1,11 +1,12 @@
 "use client";
 
+import { useTranslation } from "../admin/language";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { RiEditLine, RiEyeLine, RiEyeOffLine, RiLockLine, RiMoreLine, RiSave3Line } from "@remixicon/react";
 import { GLOBALS_COLLECTION } from "../../core/types";
 import { registerDirtyBlocker } from "../admin/dirty-guard";
-import { formatDate, StatusBadge, timeAgo } from "../admin/format";
+import { StatusBadge, useAdminDates } from "../admin/format";
 import { AvatarStack, displayName, type DocPresence, PersonAvatar, useDocPresence } from "../admin/presence";
 import { useShellBar } from "../admin/shell-bar";
 import { Alert, AlertDescription, AlertTitle } from "../components/alert";
@@ -28,11 +29,16 @@ import { useAdmin } from "../shared/admin-context";
 import type { ClientGlobal } from "../shared/client-config";
 import { useAdminRouter } from "../shared/router";
 import type { ActionResult, AdminDoc } from "../shared/services";
+import { useAdminLanguage } from "../admin/language";
+import { ContentLocaleSelect } from "./locale-switcher";
+import { editorValues } from "./locale-values";
 import { FormRenderer } from "./form-renderer";
 import { initialData, normalizeFormData, validateFields } from "./model";
 import { PreviewSplitPane } from "./preview-pane";
 
 export function GlobalEditor({ global, doc }: { global: ClientGlobal; doc: AdminDoc | null }) {
+  const { formatDate, timeAgo } = useAdminDates();
+  const tr = useTranslation();
   const { services } = useAdmin();
   const router = useAdminRouter();
   const [current, setCurrent] = useState(doc);
@@ -127,7 +133,7 @@ export function GlobalEditor({ global, doc }: { global: ClientGlobal; doc: Admin
       else messages.push(issue.message);
     }
     setFieldErrors(fields);
-    setFormError(messages.length ? [...new Set(messages)].join(" ") : Object.keys(fields).length ? "Please check the highlighted fields." : result.error.message);
+    setFormError(messages.length ? [...new Set(messages)].join(" ") : Object.keys(fields).length ? tr("common.pleaseCheckTheHighlightedFields") : result.error.message);
     toast.error(result.error.message);
     requestAnimationFrame(() => alertRef.current?.focus());
   }
@@ -143,11 +149,11 @@ export function GlobalEditor({ global, doc }: { global: ClientGlobal; doc: Admin
 
   async function save(draft: boolean, expectedUpdatedAt = current?.updatedAt) {
     if (busy.current || readOnly) return;
-    const errors = validateFields(global.fields, data, draft);
+    const errors = validateFields(global.fields, data, draft, undefined, tr);
     setFieldErrors(errors);
     setFormError("");
     if (Object.keys(errors).length) {
-      setFormError("Please check the highlighted fields.");
+      setFormError(tr("common.pleaseCheckTheHighlightedFields"));
       requestAnimationFrame(() => alertRef.current?.focus());
       return;
     }
@@ -173,10 +179,10 @@ export function GlobalEditor({ global, doc }: { global: ClientGlobal; doc: Admin
         return;
       }
       accept(result.data);
-      toast.success(draft ? "Draft saved" : isDraftsEnabled ? "Published" : "Changes saved");
+      toast.success(draft ? tr("common.draftSaved") : isDraftsEnabled ? tr("common.published") : tr("common.changesSaved"));
     } catch {
-      setFormError("Your changes could not be saved. Check your connection and try again.");
-      toast.error("Could not save changes");
+      setFormError(tr("common.yourChangesCouldNotBeSavedCheckYourConnectionAndTry"));
+      toast.error(tr("common.couldNotSaveChanges"));
     } finally {
       busy.current = false;
       setPending(null);
@@ -195,9 +201,9 @@ export function GlobalEditor({ global, doc }: { global: ClientGlobal; doc: Admin
       }
       setCurrent(result.data);
       if (!dirty) accept(result.data);
-      toast.success("Unpublished");
+      toast.success(tr("common.unpublished"));
     } catch {
-      toast.error("Could not unpublish. Try again.");
+      toast.error(tr("common.couldNotUnpublishTryAgain"));
     } finally {
       busy.current = false;
       setPending(null);
@@ -214,10 +220,10 @@ export function GlobalEditor({ global, doc }: { global: ClientGlobal; doc: Admin
     void services.getGlobal({ slug: global.slug }).then((result) => {
       if (!result.ok || !result.data || (current && result.data.updatedAt <= current.updatedAt)) return;
       accept(result.data);
-      toast(`${by ? displayName(by.user) : "Someone"} saved changes`, { description: "You're seeing the latest version." });
+      toast(`${by ? displayName(by.user) : "Someone"} saved changes`, { description: tr("common.youReSeeingTheLatestVersion") });
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [newest, dirty, pending, current?.updatedAt]);
+  }, [newest, dirty, pending, current?.updatedAt, tr]);
 
   const shortcut = useRef(save);
   shortcut.current = save;
@@ -257,22 +263,24 @@ export function GlobalEditor({ global, doc }: { global: ClientGlobal; doc: Admin
       })()
     : null;
   const saveState = readOnly
-    ? "Read-only"
+    ? tr("common.readOnly")
     : pending === "unpublish"
-      ? "Unpublishing…"
+      ? tr("common.unpublishing")
       : pending
-        ? "Saving…"
+        ? tr("common.saving")
         : dirty
-          ? "Unsaved changes"
+          ? tr("common.unsavedChanges")
           : current
-            ? `Saved ${timeAgo(current.updatedAt)}`
-            : "Not saved yet";
+            ? tr("common.saved2", { value: timeAgo(current.updatedAt) })
+            : tr("common.notSavedYet");
 
   const mainFields = global.fields.filter((field) => field.admin.position !== "sidebar");
   const sidebarFields = global.fields.filter((field) => field.admin.position === "sidebar");
   const visibleSidebar = sidebarFields.some((field) => !field.admin.hidden);
   const canUnpublish = isDraftsEnabled && current?.status === "published";
   const showMoreMenu = isDraftsEnabled;
+  const { locale } = useAdminLanguage();
+  const localized = useMemo(() => editorValues(global.fields, data, locale), [global.fields, data, locale]);
   const liveDoc = useMemo(
     () => ({
       id: current?.id ?? "",
@@ -280,18 +288,18 @@ export function GlobalEditor({ global, doc }: { global: ClientGlobal; doc: Admin
       status: current?.status ?? "draft",
       createdAt: current?.createdAt ?? "",
       updatedAt: current?.updatedAt ?? "",
-      ...data,
+      ...localized,
     }),
-    [current, global.slug, data],
+    [current, global.slug, localized],
   );
   const previewToggle = global.admin.hasPreview ? (
     <Button type="button" variant={previewOpen ? "secondary" : "outline"} aria-pressed={previewOpen} onClick={() => setPreviewOpen((open) => !open)}>
-      <RiEyeLine data-icon="inline-start" />Preview
+      <RiEyeLine data-icon="inline-start" />{tr("common.preview")}
     </Button>
   ) : null;
 
   useShellBar({
-    crumbs: [{ label: global.admin.group ?? "Globals" }, { label: global.label }],
+    crumbs: [{ label: global.admin.group ?? tr("common.globals") }, { label: global.label }],
     status: (
       <>
         {presence.peers.length ? <AvatarStack peers={presence.peers} max={3} ringClass="xe:ring-frame" /> : null}
@@ -312,7 +320,7 @@ export function GlobalEditor({ global, doc }: { global: ClientGlobal; doc: Admin
         {previewToggle}
         <Button type="button" onClick={presence.takeover}>
           <RiEditLine data-icon="inline-start" />
-          {presence.mode === "taken" && !presence.holder ? "Continue editing" : "Take over"}
+          {presence.mode === "taken" && !presence.holder ? tr("common.continueEditing") : tr("common.takeOver")}
         </Button>
       </div>
     ) : (
@@ -320,12 +328,12 @@ export function GlobalEditor({ global, doc }: { global: ClientGlobal; doc: Admin
         {previewToggle}
         {isDraftsEnabled ? (
           <Button type="button" variant="outline" className="xe:hidden xe:sm:inline-flex" disabled={!!pending} onClick={() => void save(true)}>
-            {pending === "save" ? <Spinner /> : null}Save draft
+            {pending === "save" ? <Spinner /> : null}{tr("common.saveDraft")}
           </Button>
         ) : null}
         <Button type="button" disabled={!!pending} onClick={() => void save(false)}>
           {pending === "publish" ? <Spinner /> : null}
-          {isDraftsEnabled ? "Publish" : "Save"}
+          {isDraftsEnabled ? tr("common.publishAction") : tr("common.save2")}
         </Button>
         {showMoreMenu ? (
           <DropdownMenu>
@@ -335,7 +343,7 @@ export function GlobalEditor({ global, doc }: { global: ClientGlobal; doc: Admin
                   type="button"
                   variant="ghost"
                   size="icon"
-                  aria-label="More global actions"
+                  aria-label={tr("globalEditor.moreGlobalActions")}
                   disabled={!!pending}
                   className={canUnpublish ? undefined : "xe:sm:hidden"}
                 />
@@ -346,11 +354,11 @@ export function GlobalEditor({ global, doc }: { global: ClientGlobal; doc: Admin
             <DropdownMenuContent align="end">
               <DropdownMenuGroup>
                 <DropdownMenuItem className="xe:sm:hidden" onClick={() => void save(true)}>
-                  <RiSave3Line />Save draft
+                  <RiSave3Line />{tr("common.saveDraft")}
                 </DropdownMenuItem>
                 {canUnpublish ? (
                   <DropdownMenuItem onClick={() => void unpublish()}>
-                    <RiEyeOffLine />Unpublish
+                    <RiEyeOffLine />{tr("common.unpublish")}
                   </DropdownMenuItem>
                 ) : null}
               </DropdownMenuGroup>
@@ -369,16 +377,17 @@ export function GlobalEditor({ global, doc }: { global: ClientGlobal; doc: Admin
       kind="global"
       slug={global.slug}
       liveDoc={liveDoc}
-      formData={data}
+      formData={localized}
       savedVersion={current?.updatedAt}
       onClose={() => setPreviewOpen(false)}
     >
     <div data-xe-full className="xe:flex xe:flex-col xe:lg:grid xe:lg:min-h-[calc(100dvh-3.5rem-2px)] xe:lg:grid-cols-[minmax(0,1fr)_21rem]">
       <div className="xe:flex xe:min-w-0 xe:flex-col xe:gap-6 xe:px-4 xe:pt-6 xe:pb-10 xe:sm:px-8 xe:lg:pt-10">
+        <ContentLocaleSelect fields={global.fields} data={data} />
         {readOnly ? <GlobalLockBanner presence={presence} label={global.label} dirty={dirty} /> : null}
         {formError ? (
           <Alert ref={alertRef} tabIndex={-1} variant="destructive" className="xe:mx-auto xe:w-full xe:max-w-[46rem]">
-            <AlertTitle>We couldn’t save your changes</AlertTitle>
+            <AlertTitle>{tr("common.weCouldnTSaveYourChanges")}</AlertTitle>
             <AlertDescription>{formError}</AlertDescription>
           </Alert>
         ) : null}
@@ -392,24 +401,24 @@ export function GlobalEditor({ global, doc }: { global: ClientGlobal; doc: Admin
         </section>
       </div>
 
-      <aside aria-label="Properties" className="xe:flex xe:flex-col xe:border-t xe:border-border xe:bg-background xe:lg:sticky xe:lg:top-0 xe:lg:h-[calc(100dvh-3.5rem-2px)] xe:lg:overflow-y-auto xe:lg:border-t-0 xe:lg:border-l xe:lg:[scrollbar-width:thin]">
+      <aside aria-label={tr("common.properties")} className="xe:flex xe:flex-col xe:border-t xe:border-border xe:bg-background xe:lg:sticky xe:lg:top-0 xe:lg:h-[calc(100dvh-3.5rem-2px)] xe:lg:overflow-y-auto xe:lg:border-t-0 xe:lg:border-l xe:lg:[scrollbar-width:thin]">
         {hasPublishing ? (
           <section className="xe:flex xe:flex-col xe:gap-3 xe:border-b xe:border-border xe:px-5 xe:py-4">
-            <h2 className="xe:text-[13px] xe:font-semibold">Publishing</h2>
+            <h2 className="xe:text-[13px] xe:font-semibold">{tr("common.publishing")}</h2>
             <dl className="xe:flex xe:flex-col xe:gap-2.5 xe:text-[13px]">
               {isDraftsEnabled ? (
                 <div className="xe:flex xe:items-center xe:justify-between xe:gap-2 xe:sm:hidden">
-                  <dt className="xe:text-muted-foreground">Status</dt>
+                  <dt className="xe:text-muted-foreground">{tr("common.status")}</dt>
                   <dd><StatusBadge status={current?.status ?? "draft"} changed={current?.hasUnpublishedChanges} /></dd>
                 </div>
               ) : null}
               <div className="xe:flex xe:items-center xe:justify-between xe:gap-3">
-                <dt className="xe:text-muted-foreground">Slug</dt>
+                <dt className="xe:text-muted-foreground">{tr("common.slug")}</dt>
                 <dd className="xe:font-mono xe:text-xs xe:text-foreground">{global.slug}</dd>
               </div>
               {current ? (
                 <div className="xe:flex xe:items-center xe:justify-between xe:gap-3">
-                  <dt className="xe:text-muted-foreground">Updated</dt>
+                  <dt className="xe:text-muted-foreground">{tr("common.updated")}</dt>
                   <dd>
                     <Tooltip>
                       <TooltipTrigger render={<time dateTime={current.updatedAt} tabIndex={0} suppressHydrationWarning />}>
@@ -422,7 +431,7 @@ export function GlobalEditor({ global, doc }: { global: ClientGlobal; doc: Admin
               ) : null}
               {current ? (
                 <div className="xe:flex xe:items-center xe:justify-between xe:gap-3">
-                  <dt className="xe:text-muted-foreground">Created</dt>
+                  <dt className="xe:text-muted-foreground">{tr("common.created")}</dt>
                   <dd>
                     <Tooltip>
                       <TooltipTrigger render={<time dateTime={current.createdAt} tabIndex={0} suppressHydrationWarning />}>
@@ -438,30 +447,30 @@ export function GlobalEditor({ global, doc }: { global: ClientGlobal; doc: Admin
         ) : null}
         {visibleSidebar ? (
           <section className="xe:flex xe:flex-col xe:gap-4 xe:px-5 xe:py-4">
-            <h2 className="xe:text-[13px] xe:font-semibold">Details</h2>
+            <h2 className="xe:text-[13px] xe:font-semibold">{tr("common.details")}</h2>
             <FormRenderer fields={sidebarFields} data={data} onChange={change} errors={fieldErrors} disabled={locked} />
           </section>
         ) : null}
         <div className="xe:mt-auto xe:flex xe:flex-col xe:gap-1.5 xe:border-t xe:border-border xe:bg-muted/60 xe:px-5 xe:py-3 xe:text-xs xe:text-muted-foreground">
-          <p>{isDraftsEnabled ? <><Kbd>⌘S</Kbd> save draft · <Kbd>⌘↵</Kbd> publish</> : <><Kbd>⌘S</Kbd> save</>}</p>
+          <p>{isDraftsEnabled ? <><Kbd>⌘S</Kbd> {tr("common.saveDraftShortcut")} <Kbd>⌘↵</Kbd> {tr("common.publish")}</> : <><Kbd>⌘S</Kbd> {tr("common.save")}</>}</p>
         </div>
       </aside>
 
       <AlertDialog open={conflict !== null} onOpenChange={(open) => { if (!open) setConflict(null); }}>
         <AlertDialogContent className="xe:data-[size=default]:max-w-[calc(100%-2rem)] xe:data-[size=default]:sm:max-w-lg">
           <AlertDialogHeader>
-            <AlertDialogTitle>{global.label} changed while you were editing</AlertDialogTitle>
+            <AlertDialogTitle>{global.label} {tr("common.changedWhileYouWereEditing")}</AlertDialogTitle>
             <AlertDialogDescription>
-              {conflictAuthor ? `${conflictAuthor} saved` : "A newer version was saved"} {conflict ? timeAgo(conflict.latest.updatedAt) : ""}. Saving now would overwrite their changes. Keep your version, or load theirs and lose your unsaved edits.
+              {conflictAuthor ? tr("common.saved", { conflictAuthor }) : tr("common.aNewerVersionWasSaved")} {conflict ? timeAgo(conflict.latest.updatedAt) : ""}. {tr("common.conflictWarning")}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogCancel>{tr("common.cancel")}</AlertDialogCancel>
             <Button type="button" variant="outline" onClick={() => { if (conflict) { accept(conflict.latest); toast("Loaded the latest version"); } setConflict(null); }}>
-              Load their version
+              {tr("common.loadTheirVersion")}
             </Button>
             <AlertDialogAction variant="destructive" onClick={() => { const c = conflict; setConflict(null); if (c) void save(c.draft, c.latest.updatedAt); }}>
-              Overwrite with mine
+              {tr("common.overwriteWithMine")}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
@@ -470,13 +479,13 @@ export function GlobalEditor({ global, doc }: { global: ClientGlobal; doc: Admin
       <AlertDialog open={pendingLeave !== null} onOpenChange={(open) => { if (!open) setPendingLeave(null); }}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Discard unsaved changes?</AlertDialogTitle>
+            <AlertDialogTitle>{tr("common.discardUnsavedChanges")}</AlertDialogTitle>
             <AlertDialogDescription>
-              You have changes to “{global.label}” that haven’t been saved. If you leave now, they’ll be lost.
+              {tr("common.youHaveChangesTo")}{global.label}{tr("common.thatHavenTBeenSavedIfYouLeaveNowTheyLlBe")}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel>Keep editing</AlertDialogCancel>
+            <AlertDialogCancel>{tr("common.keepEditing")}</AlertDialogCancel>
             <AlertDialogAction
               variant="destructive"
               onClick={() => {
@@ -487,7 +496,7 @@ export function GlobalEditor({ global, doc }: { global: ClientGlobal; doc: Admin
                 next?.proceed();
               }}
             >
-              Discard changes
+              {tr("common.discardChanges")}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
@@ -502,16 +511,18 @@ function isStale(result: Extract<ActionResult<unknown>, { ok: false }>): boolean
 }
 
 function GlobalLockBanner({ presence, label, dirty }: { presence: DocPresence; label: string; dirty: boolean }) {
+  const { timeAgo } = useAdminDates();
+  const tr = useTranslation();
   const { user } = useAdmin();
   const holder = presence.holder;
   const self = !!holder && holder.user.id === user.id;
   const taker = presence.takenOverBy;
   const name = holder ? displayName(holder.user) : taker ? displayName(taker.user) : "Someone";
   const title = presence.mode === "taken"
-    ? `${taker ? displayName(taker.user) : "Someone"} took over editing ${timeAgo(new Date(taker?.at ?? Date.now()).toISOString())}`
+    ? tr("common.tookOverEditing", { value: taker ? displayName(taker.user) : "Someone", value2: timeAgo(new Date(taker?.at ?? Date.now()).toISOString()) })
     : self
-      ? `You're editing ${label} in another tab`
-      : `${name} is editing ${label}`;
+      ? tr("globalEditor.youReEditingInAnotherTab", { label })
+      : tr("globalEditor.isEditing", { name, label });
   const detail = presence.mode === "taken"
     ? dirty
       ? "Your unsaved changes are still here. Take back editing to save them; if they saved in the meantime, you'll be asked which version to keep."

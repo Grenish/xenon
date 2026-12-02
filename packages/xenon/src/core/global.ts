@@ -1,3 +1,5 @@
+import type { LocaleResult } from "./localized-types";
+import { localesOf, storageContainer, type LocalizationConfig } from "./localization";
 import type { z } from "zod";
 import type {
   AccessFn,
@@ -176,28 +178,31 @@ type GlobalModeOutput<G extends AnyGlobal, M extends ValidationMode> = M extends
 
 const globalSchemaCache = new WeakMap<AnyGlobal, Map<ValidationMode, z.ZodType>>();
 
+type ValidatedGlobal<G extends AnyGlobal, M extends ValidationMode, L> = LocaleResult<unknown, G, GlobalModeOutput<G, M>, L extends LocalizationConfig ? "all" : undefined>;
+
 /** Builds (and caches) a Zod schema for a global's input data. Unknown keys are rejected. */
-export function buildGlobalSchema<G extends AnyGlobal, M extends ValidationMode>(
+export function buildGlobalSchema<G extends AnyGlobal, M extends ValidationMode, L extends LocalizationConfig | undefined = undefined>(
   global: G,
-  options: { mode: M },
-): z.ZodType<GlobalModeOutput<G, M>> {
+  options: { mode: M; localization?: L },
+): z.ZodType<ValidatedGlobal<G, M, L>> {
   const { mode } = options;
+  global = storageContainer(global, localesOf(options.localization));
   let byMode = globalSchemaCache.get(global);
   const cached = byMode?.get(mode);
-  if (cached) return cached as z.ZodType<GlobalModeOutput<G, M>>;
+  if (cached) return cached as z.ZodType<ValidatedGlobal<G, M, L>>;
 
   const schema = fieldsSchema(global.fields, mode);
   if (!byMode) globalSchemaCache.set(global, (byMode = new Map()));
   byMode.set(mode, schema);
-  return schema as unknown as z.ZodType<GlobalModeOutput<G, M>>;
+  return schema as unknown as z.ZodType<ValidatedGlobal<G, M, L>>;
 }
 
 /** Validates input data for a global. Never throws for invalid data. */
-export function validateGlobalData<G extends AnyGlobal, M extends ValidationMode>(
+export function validateGlobalData<G extends AnyGlobal, M extends ValidationMode, L extends LocalizationConfig | undefined = undefined>(
   global: G,
   input: unknown,
-  options: { mode: M },
-): ValidationResult<GlobalModeOutput<G, M>> {
+  options: { mode: M; localization?: L },
+): ValidationResult<ValidatedGlobal<G, M, L>> {
   const result = buildGlobalSchema(global, options).safeParse(input);
   if (result.success) return { success: true, data: result.data };
   return {

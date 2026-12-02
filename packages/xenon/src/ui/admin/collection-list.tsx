@@ -1,4 +1,6 @@
 "use client";
+import type { Translate } from "./messages";
+import { useTranslation } from "./language";
 import {
   RiAddLine,
   RiArrowDownSLine,
@@ -23,7 +25,7 @@ import type { ClientCollection, ClientField } from "../shared/client-config";
 import { AdminLink as Link, useAdminPathname, useAdminRouter } from "../shared/router";
 import { type ListFilter, serializeListFilters } from "../shared/list-filters";
 import { type AdminListRow, adminRoutes, type BulkAction, type DocSummary } from "../shared/services";
-import { StatusBadge, formatDate, timeAgo } from "./format";
+import { StatusBadge, useAdminDates } from "./format";
 import { DocPeers } from "./presence";
 import { BulkBar, ColumnsMenu, columnFields, FilterChips, FilterMenu, type SavedView, useListPrefs, ViewsMenu } from "./list-tools";
 import { collectionIcon } from "./shell";
@@ -52,11 +54,11 @@ function pickColumns(c: ClientCollection): ClientField[] {
   return c.fields.filter((f) => f.name !== title && SIMPLE.includes(f.type) && !f.admin.hidden).slice(0, 2);
 }
 
-function renderValue(field: ClientField, value: unknown): string {
+function renderValue(field: ClientField, value: unknown, formatDate: (iso: string) => string, tr: Translate): string {
   if (value === null || value === undefined || value === "") return "—";
   switch (field.type) {
     case "boolean":
-      return value ? "Yes" : "No";
+      return tr(value ? "listTools.yes" : "listTools.no");
     case "select": {
       const label = (v: unknown) => field.options?.find((o) => o.value === v)?.label ?? String(v);
       return Array.isArray(value) ? value.map(label).join(", ") || "—" : label(value);
@@ -78,6 +80,8 @@ function isImage(row: DocSummary) {
 }
 
 export function CollectionListView({ collection, rows, totalDocs, page, totalPages, query }: CollectionListViewProps) {
+  const { formatDate, timeAgo } = useAdminDates();
+  const tr = useTranslation();
   const { basePath, services } = useAdmin();
   const router = useAdminRouter();
   const pathname = useAdminPathname();
@@ -102,7 +106,7 @@ export function CollectionListView({ collection, rows, totalDocs, page, totalPag
   const subtitle = chosen ? null : defaultSubtitle;
   const columns = chosen ?? allColumns.filter((f) => f !== subtitle);
   const visibleColumnNames = columns.map((f) => f.name).concat(subtitle ? [subtitle.name] : []);
-  const titleLabel = collection.fields.find((f) => f.name === collection.admin.useAsTitle)?.label ?? "Title";
+  const titleLabel = collection.fields.find((f) => f.name === collection.admin.useAsTitle)?.label ?? tr("collectionList.title");
   const Icon = collectionIcon(collection);
 
   function update(next: Record<string, string | null>) {
@@ -159,7 +163,7 @@ export function CollectionListView({ collection, rows, totalDocs, page, totalPag
   };
   const saveView = (name: string) => {
     prefs.setViews([...prefs.views.filter((v) => v.name !== name), { name, ...currentView }]);
-    toast.success(`Saved “${name}”`);
+    toast.success(tr("collectionList.saved", { name }));
   };
 
   async function runBulk(action: BulkAction) {
@@ -170,11 +174,11 @@ export function CollectionListView({ collection, rows, totalDocs, page, totalPag
       const result = await services.bulk({ collection: collection.slug, ids, action });
       if (!result.ok) { toast.error(result.error.message); return; }
       const { done, failed } = result.data;
-      const verb = { publish: "Published", unpublish: "Unpublished", delete: collection.trash ? "Moved to trash:" : "Deleted", restore: "Restored", purge: "Deleted permanently:" }[action];
-      if (done.length) toast.success(`${verb} ${done.length} ${noun(done.length)}`);
-      if (failed.length) toast.error(`${failed.length} couldn’t be changed`, { description: failed[0]!.message });
+      const message = { publish: "bulk.published", unpublish: "bulk.unpublished", delete: collection.trash ? "bulk.trashed" : "bulk.deleted", restore: "bulk.restored", purge: "bulk.purged" }[action];
+      if (done.length) toast.success(tr(message, { count: done.length, noun: noun(done.length) }));
+      if (failed.length) toast.error(tr("collectionList.couldnTBeChanged", { length: failed.length }), { description: failed[0]!.message });
       setSelected(new Set(failed.map((f) => f.id)));
-    } catch { toast.error("Something went wrong. Try again."); }
+    } catch { toast.error(tr("collectionList.somethingWentWrongTryAgain")); }
     finally { setBulkPending(null); }
   }
 
@@ -210,9 +214,9 @@ export function CollectionListView({ collection, rows, totalDocs, page, totalPag
 
   const noun = (n: number) => (collection.upload ? (n === 1 ? "file" : "files") : (n === 1 ? collection.labels.singular : collection.labels.plural).toLowerCase());
   const statusTabs = [
-    { value: "all", label: "All" },
-    ...(collection.drafts ? [{ value: "published", label: "Published" }, { value: "draft", label: "Drafts" }] : []),
-    ...(collection.trash ? [{ value: "trash", label: "Trash" }] : []),
+    { value: "all", label: tr("collectionList.all") },
+    ...(collection.drafts ? [{ value: "published", label: tr("common.published") }, { value: "draft", label: tr("collectionList.drafts") }] : []),
+    ...(collection.trash ? [{ value: "trash", label: tr("collectionList.trash") }] : []),
   ];
   const selectable = !collection.upload || trashView;
   const allSelected = rows.length > 0 && rows.every((r) => selected.has(r.id));
@@ -252,14 +256,14 @@ export function CollectionListView({ collection, rows, totalDocs, page, totalPag
           </p>
         </div>
         <Link href={newHref} className={cn(buttonVariants(), "xe:gap-1.5")}>
-          <RiAddLine className="xe:size-4" /> {collection.upload ? "Upload" : `New ${collection.labels.singular.toLowerCase()}`}
+          <RiAddLine className="xe:size-4" /> {collection.upload ? tr("common.upload") : tr("common.new", { value: collection.labels.singular.toLowerCase() })}
         </Link>
       </header>
 
       {/* Filters: status as underline tabs on one full-width rule, search at its right end. */}
       <div className="xe:flex xe:flex-col-reverse xe:gap-3 xe:border-b xe:border-border xe:sm:flex-row xe:sm:items-end xe:sm:justify-between">
         {statusTabs.length > 1 ? (
-          <div role="tablist" aria-label="Status" className="xe:-mb-px xe:flex xe:gap-5">
+          <div role="tablist" aria-label={tr("common.status")} className="xe:-mb-px xe:flex xe:gap-5">
             {statusTabs.map((t) => {
               const selected = query.status === t.value;
               return (
@@ -286,9 +290,9 @@ export function CollectionListView({ collection, rows, totalDocs, page, totalPag
             ref={searchRef}
             value={search}
             onChange={(e) => editSearch(e.target.value)}
-            placeholder={`Search ${collection.labels.plural.toLowerCase()}`}
+            placeholder={tr("collectionList.search", { value: collection.labels.plural.toLowerCase() })}
             className="xe:h-8 xe:pr-8 xe:pl-8"
-            aria-label="Search"
+            aria-label={tr("common.search")}
           />
           <Kbd className="xe:absolute xe:top-4 xe:right-2 xe:-translate-y-1/2">/</Kbd>
         </div>
@@ -320,25 +324,25 @@ export function CollectionListView({ collection, rows, totalDocs, page, totalPag
                 <EmptyMedia variant="icon">
                   <Icon />
                 </EmptyMedia>
-                <EmptyTitle>{trashView && !query.q && !filters.length ? "The trash is empty" : filtered ? "No matches" : `No ${collection.labels.plural.toLowerCase()} yet`}</EmptyTitle>
+                <EmptyTitle>{trashView && !query.q && !filters.length ? tr("collectionList.theTrashIsEmpty") : filtered ? tr("collectionList.noMatches") : tr("collectionList.noYet", { value: collection.labels.plural.toLowerCase() })}</EmptyTitle>
                 <EmptyDescription>
                   {trashView && !query.q && !filters.length
-                    ? "Deleted items wait here until you restore them or delete them permanently."
+                    ? tr("collectionList.deletedItemsWaitHereUntilYouRestoreThemOrDeleteThem")
                     : filtered
-                    ? "Try another search or clear the filters."
+                    ? tr("collectionList.tryAnotherSearchOrClearTheFilters")
                     : collection.upload
-                      ? "Upload images and files to use them across your content."
-                      : `Create your first ${collection.labels.singular.toLowerCase()} to get started.`}
+                      ? tr("collectionList.uploadImagesAndFilesToUseThemAcrossYourContent")
+                      : tr("collectionList.createYourFirstToGetStarted", { value: collection.labels.singular.toLowerCase() })}
                 </EmptyDescription>
               </EmptyHeader>
               <EmptyContent>
                 {filtered ? (
                   <button type="button" className={buttonVariants({ variant: "outline" })} onClick={() => { clearTimeout(searchTimer.current); setSearch(""); update({ q: null, status: null, filter: null, page: null }); }}>
-                    Clear filters
+                    {tr("collectionList.clearFilters")}
                   </button>
                 ) : (
                   <Link href={newHref} className={buttonVariants()}>
-                    <RiAddLine className="xe:size-4" /> {collection.upload ? "Upload a file" : `New ${collection.labels.singular.toLowerCase()}`}
+                    <RiAddLine className="xe:size-4" /> {collection.upload ? tr("collectionList.uploadAFile") : tr("common.new", { value: collection.labels.singular.toLowerCase() })}
                   </Link>
                 )}
               </EmptyContent>
@@ -373,7 +377,7 @@ export function CollectionListView({ collection, rows, totalDocs, page, totalPag
             <TableHeader className="xe:[&_tr]:border-b-0">
               <TableRow className="xe:hover:bg-transparent">
                 {selectable ? <TableHead className="xe:h-9 xe:w-8 xe:pl-0">
-                  <Checkbox aria-label="Select all on this page" checked={allSelected} indeterminate={!allSelected && rows.some((r) => selected.has(r.id))}
+                  <Checkbox aria-label={tr("collectionList.selectAllOnThisPage")} checked={allSelected} indeterminate={!allSelected && rows.some((r) => selected.has(r.id))}
                     onCheckedChange={(on) => setSelected(on ? new Set(rows.map((r) => r.id)) : new Set())} />
                 </TableHead> : null}
                 <TableHead className={cn("xe:h-9 xe:w-auto xe:text-xs xe:font-normal xe:text-muted-foreground", !selectable && "xe:pl-0")}>
@@ -386,10 +390,10 @@ export function CollectionListView({ collection, rows, totalDocs, page, totalPag
                     {f.label}
                   </TableHead>
                 ))}
-                {collection.drafts && <TableHead className="xe:h-9 xe:w-40 xe:text-xs xe:font-normal xe:text-muted-foreground">Status</TableHead>}
+                {collection.drafts && <TableHead className="xe:h-9 xe:w-40 xe:text-xs xe:font-normal xe:text-muted-foreground">{tr("common.status")}</TableHead>}
                 <TableHead className="xe:h-9 xe:w-32 xe:pr-0 xe:text-right xe:text-xs xe:font-normal xe:text-muted-foreground">
-                  {trashView ? "Deleted" : <button type="button" className="xe:inline-flex xe:items-center xe:gap-1 xe:hover:text-foreground" onClick={() => toggleSort("updatedAt")}>
-                    Last edited <SortIcon k="updatedAt" />
+                  {trashView ? tr("collectionList.deleted") : <button type="button" className="xe:inline-flex xe:items-center xe:gap-1 xe:hover:text-foreground" onClick={() => toggleSort("updatedAt")}>
+                    {tr("collectionList.lastEdited")} <SortIcon k="updatedAt" />
                   </button>}
                 </TableHead>
               </TableRow>
@@ -406,7 +410,7 @@ export function CollectionListView({ collection, rows, totalDocs, page, totalPag
                     onClick={() => { if (!trashView) router.push(adminRoutes.edit(basePath, collection.slug, row.id)); }}
                   >
                     {selectable ? <TableCell className="xe:w-8 xe:py-2.5 xe:pl-0" onClick={(e) => e.stopPropagation()}>
-                      <Checkbox aria-label={`Select ${row.title}`} checked={selected.has(row.id)} onCheckedChange={(on) => toggle(row.id, on)} />
+                      <Checkbox aria-label={tr("collectionList.select", { title: row.title })} checked={selected.has(row.id)} onCheckedChange={(on) => toggle(row.id, on)} />
                     </TableCell> : null}
                     <TableCell className={cn("xe:py-2.5", !selectable && "xe:pl-0")}>
                       <span className="xe:flex xe:min-w-0 xe:items-center xe:gap-2">
@@ -419,7 +423,7 @@ export function CollectionListView({ collection, rows, totalDocs, page, totalPag
                     </TableCell>
                     {columns.map((f) => (
                       <TableCell key={f.name} className={cn("xe:hidden xe:truncate xe:text-muted-foreground xe:md:table-cell", f.type === "number" && "xe:text-right xe:tabular-nums")}>
-                        {renderValue(f, row.values[f.name])}
+                        {renderValue(f, row.values[f.name], formatDate, tr)}
                       </TableCell>
                     ))}
                     {collection.drafts && (
@@ -439,16 +443,16 @@ export function CollectionListView({ collection, rows, totalDocs, page, totalPag
       </div>
 
       {totalPages > 1 && (
-        <nav className="xe:flex xe:items-center xe:justify-between xe:text-sm xe:text-muted-foreground" aria-label="Pagination">
+        <nav className="xe:flex xe:items-center xe:justify-between xe:text-sm xe:text-muted-foreground" aria-label={tr("collectionList.pagination")}>
           <span>
-            Page {page} of {totalPages}
+            {tr("common.page")} {page} {tr("common.of")} {totalPages}
           </span>
           <div className="xe:flex xe:gap-2">
             <button type="button" disabled={page <= 1} onClick={() => update({ page: String(page - 1) })} className={buttonVariants({ variant: "outline", size: "sm" })}>
-              <RiArrowLeftSLine className="xe:size-4" /> Previous
+              <RiArrowLeftSLine className="xe:size-4" /> {tr("common.previous")}
             </button>
             <button type="button" disabled={page >= totalPages} onClick={() => update({ page: String(page + 1) })} className={buttonVariants({ variant: "outline", size: "sm" })}>
-              Next <RiArrowRightSLine className="xe:size-4" />
+              {tr("common.next")} <RiArrowRightSLine className="xe:size-4" />
             </button>
           </div>
         </nav>

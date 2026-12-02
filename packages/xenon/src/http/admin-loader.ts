@@ -1,3 +1,5 @@
+import { localesOf } from "../core/localization";
+import type { ClientLocalization } from "../ui/shared/client-config";
 import type { Where } from "../adapters/types";
 import { resolveSecret } from "../auth";
 import { isXenonError } from "../core/errors";
@@ -63,6 +65,8 @@ const SYSTEM_SORT_KEYS = new Set<string>(SYSTEM_KEYS);
 const UPLOAD_SORT_KEYS = new Set<string>(UPLOAD_KEYS);
 
 export interface AdminShellPayload {
+  localization?: ClientLocalization;
+  translations?: Record<string, Record<string, string>>;
   theme: AdminTheme;
   basePath: string;
   apiPath: string;
@@ -318,8 +322,13 @@ export async function loadAdminData(options: LoadAdminDataOptions): Promise<Admi
   const base = config.admin.path;
   const theme = options.theme ?? parseThemeCookie(headers.get("cookie"));
   const scheduling = typeof config.db?.findDue === "function";
-  const allCollections = config.collections.map((c) => toClientCollection(c, { scheduling }));
-  const allGlobals = (config.globals ?? []).map(toClientGlobal);
+  const loc = localesOf(config.localization);
+  const languageOptions = {
+    ...(loc ? { localization: { defaultLocale: loc.defaultLocale, locales: loc.locales } } : {}),
+    ...(config.admin.translations ? { translations: config.admin.translations } : {}),
+  };
+  const allCollections = config.collections.map(c => toClientCollection(c, { scheduling, defaultLocale: loc?.defaultLocale }));
+  const allGlobals = (config.globals ?? []).map(g => toClientGlobal(g, { defaultLocale: loc?.defaultLocale }));
   const [section, slug, id, ...rest] = segments;
 
   const user = await xenon.getUser(headers);
@@ -343,6 +352,7 @@ export async function loadAdminData(options: LoadAdminDataOptions): Promise<Admi
       ...(token !== undefined ? { token, account: owner ? { email: owner.email, name: owner.name } : null } : {}),
       ...(error ? { error } : {}),
       shell: {
+        ...languageOptions,
         theme,
         basePath: base,
         apiPath: options.apiPath ?? config.api.path,
@@ -378,6 +388,7 @@ export async function loadAdminData(options: LoadAdminDataOptions): Promise<Admi
     ? null
     : await signPresenceToken(resolveSecret(config), { id: user.id, name: user.name ?? null, email: user.email });
   const shell: AdminShellPayload = {
+    ...languageOptions,
     theme,
     basePath: base,
     apiPath: options.apiPath ?? config.api.path,

@@ -2,6 +2,7 @@
  * Core type definitions + the type-level inference engine.
  * Everything here is erased at runtime — no imports with side effects.
  */
+import type { LocaleResult } from "./localized-types";
 import type { DatabaseAdapter, PresenceStore, StorageAdapter, Where, WhereOperators } from "../adapters/types";
 import type { AnyGlobal } from "./global";
 import type { AnyCollectionHooks, CollectionHooks, FieldHooks } from "./hooks";
@@ -154,6 +155,7 @@ export interface FieldValidateContext {
 export type FieldValidateFn<V> = (value: V, ctx: FieldValidateContext) => true | string;
 
 export interface BaseFieldOptions<V> {
+  localized?: boolean;
   label?: string;
   required?: boolean;
   defaultValue?: V;
@@ -222,6 +224,7 @@ export interface JsonFieldOptions extends BaseFieldOptions<unknown> {
 
 /** Options shared by `group`, `array` and `blocks`: they hold nested fields, so no `defaultValue` on the container. */
 interface ContainerFieldOptions<V> {
+  localized?: boolean;
   label?: string;
   admin?: FieldAdminOptions;
   validate?: FieldValidateFn<V>;
@@ -537,8 +540,15 @@ export interface CollectionConfig<
   admin?: CollectionAdminOptions<Fs, CollectionHookDoc<Fs, Up>>;
   access?: CollectionAccess;
   /** Lifecycle hooks (see `CollectionHooks`). Server-only. */
-  hooks?: CollectionHooks<CollectionHookData<Fs, Up>, CollectionHookDoc<Fs, Up>>;
+  hooks?: SchemaCollectionHooks<Fs, Up>;
 }
+
+/** Write hooks receive translation maps, while read and delete hooks receive the requested view. */
+export type SchemaCollectionHooks<Fs extends FieldsMap, Up> = CollectionHooks<
+  LocaleResult<unknown, { fields: Fs }, CollectionHookData<Fs, Up>, "all">,
+  LocaleResult<unknown, { fields: Fs }, CollectionHookDoc<Fs, Up>, "all">,
+  LocaleResult<unknown, { fields: Fs }, CollectionHookDoc<Fs, Up>, string>
+>;
 
 /** Field data that collection hooks see for fields `Fs` (plus upload metadata on upload collections). */
 export type CollectionHookData<Fs extends FieldsMap, Up> = InferCollectionData<{ slug: string; fields: Fs; upload: Up & (boolean | UploadOptions) }>;
@@ -670,7 +680,8 @@ export interface XenonConfigInput<
   db?: DatabaseAdapter;
   storage?: StorageAdapter;
   auth?: XenonAuthConfig;
-  admin?: { path?: string };
+  localization?: import("./localization").LocalizationConfig;
+  admin?: { path?: string; translations?: Record<string, Record<string, string>> };
   api?: { path?: string };
   /**
    * Live presence and soft locks in the admin. Default: kept in server memory (no database
@@ -697,7 +708,7 @@ export interface XenonConfig<
   Gs extends readonly AnyGlobal[] = readonly AnyGlobal[],
 > extends XenonConfigInput<Cs, Gs> {
   globals: Gs;
-  admin: { path: string };
+  admin: { path: string; translations?: Record<string, Record<string, string>> };
   api: { path: string };
 }
 
