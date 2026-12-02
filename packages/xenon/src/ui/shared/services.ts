@@ -4,6 +4,7 @@
  * Isomorphic types only.
  */
 import type {
+  AiTask,
   AuditAction,
   AuditActor,
   AuditSource,
@@ -168,6 +169,17 @@ export interface AdminServices {
   unpublishGlobal(input: { slug: string }): Promise<ActionResult<AdminDoc>>;
   /** Resolve a signed Live Preview URL for a collection document or global. */
   previewUrl?(input: { kind: "collection" | "global"; slug: string; id?: string; data?: Record<string, unknown>; docSlug?: string | null }): Promise<ActionResult<PreviewInfo | null>>;
+  /** Invoke an opt-in server-side AI field action (#28). Only usable when `config.ai` is configured. */
+  aiGenerate?(input: {
+    kind: "collection" | "global";
+    collection: string;
+    documentId?: string;
+    field: string;
+    task: AiTask;
+    document?: Record<string, unknown>;
+    input?: string;
+    locale?: string;
+  }): Promise<ActionResult<{ text: string }>>;
 }
 
 export interface AdminUserInfo {
@@ -202,6 +214,10 @@ export interface AdminTeamMember extends AdminUserInfo {
   createdAt: string;
 }
 
+export interface AdminAiFeatures {
+  tasks: AiTask[];
+}
+
 export interface AdminContextValue {
   /** e.g. `/admin` */
   basePath: string;
@@ -211,6 +227,8 @@ export interface AdminContextValue {
   globals: ClientGlobal[];
   user: AdminUserInfo;
   services: AdminServices;
+  /** Enabled AI field action tasks when `config.ai` is configured; `null` / omitted otherwise (#28). */
+  ai?: AdminAiFeatures | null;
 }
 
 /** Admin URL helpers (keep in sync with the shared admin loader in src/http/admin-loader). */

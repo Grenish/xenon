@@ -1,0 +1,95 @@
+---
+title: Migrating from Contentful
+description: Move Contentful content models, Rich Text documents, assets, and CDA/CMA API calls to self-hosted XenonCMS.
+---
+
+## Concept mapping
+
+Migrating from Contentful to XenonCMS brings your content model and database into your own repository and PostgreSQL instance with end-to-end TypeScript inference and zero per-seat or API call limits.
+
+| Contentful | XenonCMS |
+| --- | --- |
+| Content Type | `defineCollection({ slug, fields })` (or `defineGlobal` for singletons) |
+| Entry (`sys.id`, `fields`) | Document (`id`, `slug`, `status`, top-level fields) |
+| Asset (`fields.file.url`) | Upload collection document (`url`, `width`, `height`, `focalX`, `focalY`, `blurDataURL`) |
+| Reference (One / Many) | `relation({ relationTo, hasMany? })` |
+| Contentful Rich Text AST | ProseMirror / Tiptap JSON (`richText({ blocks })`) |
+| Content Delivery API (CDA) | Local API (`xenon.find`) or `createXenonClient` (`draft: false`) |
+| Content Preview API (CPA) | `draft: true` + signed [Live Preview](/docs/guides/querying) |
+| Content Management API (CMA) | Authenticated REST API or `createXenonClient` with scoped API keys |
+
+## Mapping Contentful fields
+
+| Contentful field type | Xenon field helper |
+| --- | --- |
+| Short text (`Symbol`) | `text()` |
+| Long text (`Text`) | `textarea()` |
+| Rich text (`RichText`) | `richText({ blocks })` |
+| Integer / Decimal (`Integer` / `Number`) | `number({ integer: true })` / `number()` |
+| Boolean | `boolean()` |
+| Date & time (`Date`) | `date()` or `datetime()` |
+| JSON Object (`Object`) | `json({ schema })` |
+| Reference to Asset | `media({ relationTo: "media" })` |
+| Reference to Entry | `relation({ relationTo: "..." })` |
+
+## Converting Contentful Rich Text to ProseMirror JSON
+
+Contentful's Rich Text tree maps cleanly to Xenon's ProseMirror/Tiptap document shape:
+
+```ts
+import type { RichTextDocument, RichTextNode } from "xenon-cms";
+
+export function convertContentfulRichText(node: any): RichTextDocument {
+  const mapMarks = (marks: any[] = []) =>
+    marks.map((m) => ({
+      type: m.type === "underline" ? "underline" : m.type, // bold, italic, code
+    }));
+
+  const mapNode = (n: any): RichTextNode | null => {
+    if (n.nodeType === "text") {
+      return { type: "text", text: n.value, ...(n.marks?.length ? { marks: mapMarks(n.marks) } : {}) };
+    }
+    const content = (n.content ?? []).map(mapNode).filter(Boolean) as RichTextNode[];
+    switch (n.nodeType) {
+      case "paragraph":
+        return { type: "paragraph", content };
+      case "heading-1":
+      case "heading-2":
+      case "heading-3":
+      case "heading-4":
+        return { type: "heading", attrs: { level: Number(n.nodeType.slice(-1)) }, content };
+      case "unordered-list":
+        return { type: "bulletList", content };
+      case "ordered-list":
+        return { type: "orderedList", content };
+      case "list-item":
+        return { type: "listItem", content };
+      case "blockquote":
+        return { type: "blockquote", content };
+      case "hr":
+        return { type: "horizontalRule" };
+      case "hyperlink":
+        return {
+          type: "text",
+          text: content.map((c) => c.text ?? "").join(""),
+          marks: [{ type: "link", attrs: { href: n.data?.uri ?? "" } }],
+        };
+      default:
+        return content.length ? { type: "paragraph", content } : null;
+    }
+  };
+
+  return {
+    type: "doc",
+    content: (node?.content ?? []).map(mapNode).filter(Boolean) as RichTextNode[],
+  };
+}
+```
+
+## Exporting & importing entries and assets
+
+1. Export your Contentful space with `contentful space export --space-id <id> --content-file space.json`.
+2. Download assets from `fields.file.url` and import them into your Xenon `media` collection (preserving their `sys.id` via a `XenonExportBundle` or uploading via `xenon.create` in a `xenon seed` script).
+3. Import entries using `bunx xenon-cms import contentful-bundle.json` (preserving `sys.id` so all references stay wired) or `bunx xenon-cms seed ./scripts/import-contentful.ts`.
+
+After import, verify every reference and serve responsive images with [Responsive images & Media](/docs/guides/responsive-images) and [OpenAPI 3.1 & Typed Client](/docs/guides/openapi-client).

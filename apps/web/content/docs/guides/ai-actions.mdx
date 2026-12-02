@@ -1,0 +1,107 @@
+---
+title: AI Field Actions
+description: Add opt-in in-editor summarize, translate, and image alt-text actions with a bring-your-own generator function and zero AI SDK dependencies.
+---
+
+## Overview
+
+XenonCMS supports opt-in in-editor AI field actions — **Summarize**, **Translate**, and **Generate alt text** (for upload images) — using a **bring-your-own function** in `xenon.config.ts`.
+
+- **Zero AI SDK lock-in or bundle weight:** Xenon ships no AI SDK dependency. Call OpenAI, Anthropic, Google Gemini, Vercel AI SDK, Ollama, or your own internal gateway directly inside `ai.generate`.
+- **Disabled by default:** Nothing renders in the Admin UI and no server action runs unless `config.ai` is configured AND a field explicitly opts in via `admin.ai`.
+- **Server-side authorization:** Every invocation runs through the authenticated `ai.generate` admin action, enforcing collection/global create/update access, target field write access, `sourceField` read access, stripping unreadable fields from `ctx.document`, and honoring optional `ai.access`.
+
+## Configure `ai.generate`
+
+Provide a `generate` function in `defineConfig`:
+
+```ts title="xenon.config.ts"
+import { defineConfig } from "xenon-cms";
+
+export default defineConfig({
+  collections: [posts, media],
+  ai: {
+    // Optional: restrict globally allowed tasks (default: ["summarize", "translate", "alt-text"])
+    tasks: ["summarize", "translate", "alt-text"],
+    // Optional: restrict who may invoke AI actions
+    access: ({ user }) => user.role === "admin" || user.role === "editor",
+    async generate({ task, input, field, locale, image }) {
+      const prompt =
+        task === "summarize"
+          ? `Summarize the following text for the "${field.label}" field${field.maxLength ? ` (max ${field.maxLength} chars)` : ""}:\n\n${input}`
+          : task === "translate"
+            ? `Translate the following text into ${locale}. Return only the translated text:\n\n${input}`
+            : `Write concise, descriptive alt text for the image "${image?.filename}" (${image?.url}).`;
+
+      // Call any provider you prefer — example using standard fetch against OpenAI:
+      const res = await fetch("https://api.openai.com/v1/responses", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          authorization: `Bearer ${process.env.OPENAI_API_KEY}`,
+        },
+        body: JSON.stringify({ model: "gpt-4o-mini", input: prompt }),
+      });
+      const json = (await res.json()) as { output_text?: string };
+      return json.output_text?.trim() ?? "";
+    },
+  },
+});
+```
+
+## Opt fields in with `admin.ai`
+
+Enable AI actions per field on `text()`, `textarea()`, or `richText()` fields:
+
+```ts
+import { defineCollection, richText, text, textarea } from "xenon-cms";
+
+export const posts = defineCollection({
+  slug: "posts",
+  fields: {
+    title: text({
+      required: true,
+      admin: { ai: ["translate"] },
+    }),
+    excerpt: textarea({
+      maxLength: 200,
+      // Read source text from the sibling `body` richText field when summarizing
+      admin: { ai: { tasks: ["summarize", "translate"], sourceField: "body" } },
+    }),
+    body: richText({
+      admin: { ai: true }, // enables ["summarize", "translate"]
+    }),
+  },
+});
+
+export const media = defineCollection({
+  slug: "media",
+  upload: true,
+  fields: {
+    alt: text({
+      required: true,
+      // Enables "Generate alt text" (and "Translate") on saved image uploads
+      admin: { ai: ["alt-text", "translate"] },
+    }),
+  },
+});
+```
+
+### `AiGenerateContext` shape
+
+Every call to `config.ai.generate(ctx)` receives:
+
+| Property | Type | Description |
+| --- | --- | --- |
+| `task` | `"summarize" \| "translate" \| "alt-text"` | Requested action. |
+| `input` | `string` | Plain text of the field (or `sourceField` when configured; rich text is extracted to plain text). |
+| `field` | `{ name, path, type, label, description?, maxLength? }` | Target field metadata. |
+| `collection` | `string` | Collection or global slug. |
+| `kind` | `"collection" \| "global"` | Whether the target is a collection document or global. |
+| `documentId` | `string \| undefined` | Existing document ID (`undefined` on unsaved new documents). |
+| `document` | `Record<string, unknown>` | Current working document data with unreadable fields stripped. |
+| `locale` | `string \| undefined` | Target language or locale for `"translate"`. |
+| `image` | `{ url, mimeType, filename, width?, height? } \| undefined` | Upload image metadata when `task === "alt-text"`. |
+| `user` | `XenonUser` | Authenticated admin user who triggered the action. |
+
+Editors receive a toast with a one-click **Undo** action whenever generated text is applied to a field.

@@ -7,7 +7,7 @@ import { PortalContainerProvider } from "../lib/portal-container";
 import { AdminProvider } from "../shared/admin-context";
 import type { ClientCollection, ClientGlobal } from "../shared/client-config";
 import { type AdminRouter, AdminRouterProvider } from "../shared/router";
-import type { AdminUserInfo } from "../shared/services";
+import type { AdminAiFeatures, AdminUserInfo } from "../shared/services";
 import { type AdminAction, AdminRuntimeProvider, useServices, type AdminAuthFeatures } from "./runtime";
 import { TwoFactorReminder } from "./two-factor";
 import { acquireColorScheme, type AdminTheme, applyColorScheme, useAdminTheme, useSystemDark } from "./theme-store";
@@ -64,17 +64,19 @@ export interface AdminRootProps {
   branding?: AdminBranding | null;
   /** Custom field inputs by key, for fields with `admin.component` (#27). */
   components?: AdminComponents;
+  /** Enabled AI field actions (shell `ai`, #28). */
+  ai?: AdminAiFeatures | null;
   children: ReactNode;
 }
 
 const EMPTY_GLOBALS: ClientGlobal[] = [];
 
-function SignedIn({ basePath, apiPath, collections, globals, user, presenceToken, children }: Omit<AdminRootProps, "theme" | "action" | "router" | "user" | "presignedUploads" | "roles" | "apiKeys" | "auth" | "branding" | "components"> & { user: AdminUserInfo }) {
+function SignedIn({ basePath, apiPath, collections, globals, user, presenceToken, ai, children }: Omit<AdminRootProps, "theme" | "action" | "router" | "user" | "presignedUploads" | "roles" | "apiKeys" | "auth" | "branding" | "components"> & { user: AdminUserInfo }) {
   const services = useServices();
   const safeGlobals = globals ?? EMPTY_GLOBALS;
   const value = useMemo(
-    () => ({ basePath, apiPath, collections, globals: safeGlobals, user, services }),
-    [basePath, apiPath, collections, safeGlobals, user, services],
+    () => ({ basePath, apiPath, collections, globals: safeGlobals, user, services, ai: ai ?? null }),
+    [basePath, apiPath, collections, safeGlobals, user, services, ai],
   );
   return (
     <AdminProvider value={value}>
@@ -86,7 +88,7 @@ function SignedIn({ basePath, apiPath, collections, globals, user, presenceToken
 }
 
 /** Root of the admin: scoped `.xenon-admin` element, theme, portals, toasts and runtime services. */
-export function AdminRoot({ theme, basePath, apiPath, action, router, collections, globals, user, presenceToken, presignedUploads, roles, apiKeys, auth, branding, components, children }: AdminRootProps) {
+export function AdminRoot({ theme, basePath, apiPath, action, router, collections, globals, user, presenceToken, presignedUploads, roles, apiKeys, auth, branding, components, ai, children }: AdminRootProps) {
   const rootRef = useRef<HTMLDivElement | null>(null);
   const [portal, setPortal] = useState<HTMLElement | null>(null);
   const current = useAdminTheme(theme);
@@ -108,7 +110,7 @@ export function AdminRoot({ theme, basePath, apiPath, action, router, collection
     <AdminExtensionsProvider components={components} branding={branding}>
     <AdminRuntimeProvider basePath={basePath} apiPath={apiPath} action={action} theme={theme} presignedUploads={presignedUploads} roles={roles} apiKeys={apiKeys} auth={auth}>
       {user ? (
-        <SignedIn basePath={basePath} apiPath={apiPath} collections={collections} globals={globals} user={user} presenceToken={presenceToken}>
+        <SignedIn basePath={basePath} apiPath={apiPath} collections={collections} globals={globals} user={user} presenceToken={presenceToken} ai={ai}>
           {children}
         </SignedIn>
       ) : (

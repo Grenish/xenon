@@ -1,5 +1,7 @@
 import { realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import type { ImportMode } from "../server/data-ops";
+import { runExport, runImport, runMigrate, runSeed } from "./data";
 import { runInit } from "./init";
 import { listTemplateIds } from "./templates";
 import type { DatabaseChoice } from "./templates/types";
@@ -13,28 +15,57 @@ function help(): string {
   return ui.formatHelp({
     title: "CLI",
     version: VERSION,
-    description: "Add XenonCMS to an existing project.",
-    usage: ["npx xenon-cms init [options]", "bunx xenon-cms init [options]"],
-    commands: [["init", "Add Xenon's config, API route and admin page to this project"]],
+    description: "Manage XenonCMS projects, data exports/imports, seeds, and JSONB field migrations.",
+    usage: [
+      "npx xenon-cms init [options]",
+      "bunx xenon-cms <command> [options]",
+    ],
+    commands: [
+      ["init", "Add Xenon's config, API route and admin page to this project"],
+      ["export", "Export collections and globals to a portable JSON bundle"],
+      ["import <file>", "Import a JSON export bundle (preserves IDs by default)"],
+      ["seed [file]", "Run a seed script (.ts/.js) or declarative JSON seed fixture"],
+      ["migrate rename <col> <from> <to>", "Rename a JSONB field across live & draft documents"],
+      ["migrate move <col> <from> <to>", "Move a JSONB field to a new path (e.g. metaTitle -> seo.title)"],
+    ],
     options: [
-      ["-f, --framework <id>", `Host framework (${listTemplateIds().join(", ")})`],
-      ["-d, --db <adapter>", "Database adapter: pglite or postgres"],
+      ["-f, --framework <id>", `Host framework for init (${listTemplateIds().join(", ")})`],
+      ["-d, --db <adapter>", "Database adapter for init: pglite or postgres"],
+      ["-c, --config <path>", "Path to xenon.config.ts (default: auto-detected)"],
+      ["-o, --out <file>", "Output file for export (default: stdout)"],
+      ["    --mode <mode>", "Import mode: upsert (default), skip, or replace"],
+      ["    --collections <a,b>", "Limit export/import to comma-separated collection slugs"],
+      ["    --globals <a,b>", "Limit export/import to comma-separated global slugs"],
+      ["    --no-globals", "Skip globals during export/import"],
+      ["    --include-trash", "Include trashed documents during export"],
+      ["    --compact", "Emit compact (non-pretty) JSON on export"],
+      ["    --reset", "Clear collections before running seed"],
+      ["    --global", "Target a global singleton in migrate rename/move"],
+      ["    --overwrite", "Overwrite non-empty destination keys in migrate rename/move"],
+      ["    --versions", "Also rewrite version snapshots in migrate rename/move"],
       ["    --dir <path>", "Project directory (default: current directory)"],
-      ["    --admin-path <path>", "Admin UI route (default: /admin)"],
-      ["    --api-path <path>", "REST API base path (default: /api/xenon)"],
+      ["    --admin-path <path>", "Admin UI route for init (default: /admin)"],
+      ["    --api-path <path>", "REST API base path for init (default: /api/xenon)"],
       ["-y, --yes", "Skip prompts and accept the defaults"],
       ["    --force", "Overwrite files that already exist"],
       ["    --dry-run", "Show what would change without writing anything"],
-      ["    --no-install", "Don't install dependencies"],
+      ["    --no-install", "Don't install dependencies (init)"],
       ["-h, --help", "Show this help"],
       ["-v, --version", "Show the version"],
     ],
-    examples: ["npx xenon-cms init", "npx xenon-cms init --db postgres --yes", "npx xenon-cms init --dry-run"],
+    examples: [
+      "npx xenon-cms init",
+      "bunx xenon-cms export --out backup.json",
+      "bunx xenon-cms import backup.json --mode upsert",
+      "bunx xenon-cms seed ./xenon.seed.ts",
+      "bunx xenon-cms migrate move posts metaTitle seo.title --dry-run",
+    ],
   });
 }
 
-interface ParsedArgs {
+export interface ParsedArgs {
   command: string | null;
+  positionals?: string[];
   help: boolean;
   version: boolean;
   framework?: string;
@@ -42,6 +73,18 @@ interface ParsedArgs {
   dir?: string;
   adminPath?: string;
   apiPath?: string;
+  config?: string;
+  out?: string;
+  mode?: ImportMode;
+  collections?: string;
+  globals?: string;
+  includeGlobals?: boolean;
+  includeTrash?: boolean;
+  pretty?: boolean;
+  reset?: boolean;
+  global?: boolean;
+  overwrite?: boolean;
+  versions?: boolean;
   yes: boolean;
   force: boolean;
   dryRun: boolean;
@@ -65,6 +108,13 @@ export function parseCliArgs(argv: readonly string[]): ParsedArgs {
     return val;
   };
 
+  const parseMode = (val: string): ImportMode => {
+    if (val !== "upsert" && val !== "skip" && val !== "replace") {
+      throw new Error(`Invalid --mode "${val}". Use "upsert", "skip", or "replace".`);
+    }
+    return val;
+  };
+
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]!;
     if (arg === "-h" || arg === "--help") parsed.help = true;
@@ -73,8 +123,25 @@ export function parseCliArgs(argv: readonly string[]): ParsedArgs {
     else if (arg === "--force") parsed.force = true;
     else if (arg === "--dry-run") parsed.dryRun = true;
     else if (arg === "--no-install") parsed.install = false;
+    else if (arg === "--no-globals") parsed.includeGlobals = false;
+    else if (arg === "--include-trash") parsed.includeTrash = true;
+    else if (arg === "--compact") parsed.pretty = false;
+    else if (arg === "--reset") parsed.reset = true;
+    else if (arg === "--global") parsed.global = true;
+    else if (arg === "--overwrite") parsed.overwrite = true;
+    else if (arg === "--versions") parsed.versions = true;
     else if (arg === "-f" || arg === "--framework") { parsed.framework = nextValue(i, arg); i++; }
     else if (arg.startsWith("--framework=")) parsed.framework = arg.slice("--framework=".length);
+    else if (arg === "-c" || arg === "--config") { parsed.config = nextValue(i, arg); i++; }
+    else if (arg.startsWith("--config=")) parsed.config = arg.slice("--config=".length);
+    else if (arg === "-o" || arg === "--out") { parsed.out = nextValue(i, arg); i++; }
+    else if (arg.startsWith("--out=")) parsed.out = arg.slice("--out=".length);
+    else if (arg === "--mode") { parsed.mode = parseMode(nextValue(i, arg)); i++; }
+    else if (arg.startsWith("--mode=")) parsed.mode = parseMode(arg.slice("--mode=".length));
+    else if (arg === "--collections") { parsed.collections = nextValue(i, arg); i++; }
+    else if (arg.startsWith("--collections=")) parsed.collections = arg.slice("--collections=".length);
+    else if (arg === "--globals") { parsed.globals = nextValue(i, arg); i++; }
+    else if (arg.startsWith("--globals=")) parsed.globals = arg.slice("--globals=".length);
     else if (arg === "-d" || arg === "--db") {
       const val = nextValue(i, arg);
       if (val !== "pglite" && val !== "postgres") throw new Error(`Invalid --db "${val}". Use "pglite" or "postgres".`);
@@ -92,7 +159,14 @@ export function parseCliArgs(argv: readonly string[]): ParsedArgs {
     else if (arg.startsWith("--api-path=")) parsed.apiPath = arg.slice("--api-path=".length);
     else if (arg.startsWith("-")) throw new Error(`Unknown option "${arg}". Run "npx xenon-cms --help" for usage.`);
     else if (!parsed.command) parsed.command = arg;
-    else throw new Error(`Unexpected argument "${arg}". Run "npx xenon-cms --help" for usage.`);
+    else {
+      parsed.positionals ??= [];
+      parsed.positionals.push(arg);
+    }
+  }
+
+  if (parsed.command === "init" && parsed.positionals?.length) {
+    throw new Error(`Unexpected argument "${parsed.positionals[0]}". Run "npx xenon-cms --help" for usage.`);
   }
 
   return parsed;
@@ -120,6 +194,64 @@ export async function runCli(argv: readonly string[]): Promise<number> {
         force: args.force,
         dryRun: args.dryRun,
         install: args.install,
+      });
+      return 0;
+    }
+    if (args.command === "export") {
+      await runExport({
+        cwd: args.dir,
+        config: args.config,
+        out: args.out ?? args.positionals?.[0],
+        collections: args.collections,
+        globals: args.globals,
+        includeGlobals: args.includeGlobals,
+        includeTrash: args.includeTrash,
+        pretty: args.pretty,
+      });
+      return 0;
+    }
+    if (args.command === "import") {
+      const file = args.positionals?.[0];
+      if (!file) throw new Error('Missing import file path. Usage: `xenon import <file.json>`.');
+      await runImport({
+        cwd: args.dir,
+        config: args.config,
+        file,
+        mode: args.mode,
+        collections: args.collections,
+        globals: args.globals,
+        includeGlobals: args.includeGlobals,
+        dryRun: args.dryRun,
+      });
+      return 0;
+    }
+    if (args.command === "seed") {
+      await runSeed({
+        cwd: args.dir,
+        config: args.config,
+        file: args.positionals?.[0],
+        reset: args.reset,
+      });
+      return 0;
+    }
+    if (args.command === "migrate") {
+      const [action, collection, from, to] = args.positionals ?? [];
+      if ((action !== "rename" && action !== "move") || !collection || !from || !to) {
+        throw new Error(
+          "Usage: `xenon migrate rename <collection> <from> <to>` or `xenon migrate move <collection> <from> <to>`.",
+        );
+      }
+      await runMigrate({
+        cwd: args.dir,
+        config: args.config,
+        action,
+        collection,
+        from,
+        to,
+        global: args.global,
+        dryRun: args.dryRun,
+        overwrite: args.overwrite,
+        versions: args.versions,
       });
       return 0;
     }

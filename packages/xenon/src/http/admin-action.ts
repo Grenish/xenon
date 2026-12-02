@@ -10,9 +10,10 @@ import {
   resetTwoFactor,
   startProviderSignIn,
 } from "./auth-flows";
-import type { AnyCollection, ApiKeyScopes, AuditAction, WebhookDeliveryStatus, WebhookEvent, XenonConfig, XenonRole, XenonUser } from "../core/types";
+import type { AiTask, AnyCollection, ApiKeyScopes, AuditAction, WebhookDeliveryStatus, WebhookEvent, XenonConfig, XenonRole, XenonUser } from "../core/types";
 import { type DocumentRecord, SlugConflictError, type Where } from "../adapters/types";
 import { resolveSecret, toRole } from "../auth";
+import { runAiFieldAction } from "../server/ai";
 import { CALL_SOURCE } from "../server/events";
 import { findGlobalRecord } from "../server/globals";
 import { signPresenceToken } from "../server/presence";
@@ -53,6 +54,7 @@ export type AdminActionInput =
   | { type: "doc.schedule"; collection: string; id: string; publishAt?: string | null; unpublishAt?: string | null }
   | { type: "doc.remove"; collection: string; id: string }
   | { type: "doc.references"; collection: string; id: string; limit?: number }
+  | { type: "ai.generate"; kind: "collection" | "global"; collection: string; documentId?: string; field: string; task: AiTask; document?: Record<string, unknown>; input?: string; locale?: string }
   | { type: "doc.duplicate"; collection: string; id: string }
   | { type: "doc.bulk"; collection: string; ids: string[]; action: BulkAction }
   | ({ type: "doc.search" } & SearchInput)
@@ -670,6 +672,11 @@ export async function dispatchAdminActionWithHeaders(
           ...(typeof input.limit === "number" ? { limit: input.limit } : {}),
         });
         return { result: ok(refs), headers: responseHeaders };
+      }
+
+      case "ai.generate": {
+        const res = await runAiFieldAction(config, xenon, input, user);
+        return { result: ok(res), headers: responseHeaders };
       }
 
       case "global.get": {

@@ -28,6 +28,7 @@ import { useAdmin } from "../shared/admin-context";
 import type { ClientGlobal } from "../shared/client-config";
 import { useAdminRouter } from "../shared/router";
 import type { ActionResult, AdminDoc } from "../shared/services";
+import { FormDocumentProvider } from "./ai-actions";
 import { FormRenderer } from "./form-renderer";
 import { initialData, normalizeFormData, validateFields } from "./model";
 import { PreviewSplitPane } from "./preview-pane";
@@ -362,8 +363,19 @@ export function GlobalEditor({ global, doc }: { global: ClientGlobal; doc: Admin
   });
 
   const hasPublishing = isDraftsEnabled || !!current;
+  const formDocContext = useMemo(
+    () => ({
+      kind: "global" as const,
+      collection: global.slug,
+      documentId: current?.id,
+      isUpload: false,
+      document: data,
+    }),
+    [global.slug, current?.id, data],
+  );
 
   return (
+    <FormDocumentProvider value={formDocContext}>
     <PreviewSplitPane
       open={previewOpen}
       kind="global"
@@ -494,6 +506,7 @@ export function GlobalEditor({ global, doc }: { global: ClientGlobal; doc: Admin
       </AlertDialog>
     </div>
     </PreviewSplitPane>
+    </FormDocumentProvider>
   );
 }
 

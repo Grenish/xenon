@@ -95,6 +95,7 @@ async function AdminPageContent({ config, action, params, searchParams, componen
         auth={payload.shell.auth}
         branding={payload.shell.branding}
         components={components}
+        ai={payload.shell.ai}
       >
         {children}
       </AdminRoot>

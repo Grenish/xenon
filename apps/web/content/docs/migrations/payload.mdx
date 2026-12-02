@@ -1,0 +1,112 @@
+---
+title: Migrating from Payload CMS
+description: Move collections, fields, hooks, access control, and content from Payload CMS to XenonCMS with zero generated type-build steps.
+---
+
+## Concept mapping
+
+XenonCMS shares Payload's code-first TypeScript philosophy, with key differences: schemas infer TypeScript types directly via `defineCollection` (no `generate:types` step), storage uses a single polymorphic JSONB table (no destructive schema migrations when adding fields), and Xenon runs on any Web Fetch runtime (Next.js, Astro, TanStack Start, React Router, SvelteKit, Nuxt, Hono, Cloudflare Workers).
+
+| Payload CMS | XenonCMS |
+| --- | --- |
+| `buildConfig({ collections, globals, db })` | `defineConfig({ collections, globals, db, storage })` |
+| `CollectionConfig` (`fields: [...]` array) | `defineCollection({ slug, fields: { ... } })` (object map) |
+| `GlobalConfig` | `defineGlobal({ slug, fields: { ... } })` |
+| `upload: { staticDir, mimeTypes }` | `upload: { mimeTypes, maxFileSize }` + `storage` adapter |
+| `payload.find({ collection, where })` | `xenon.find({ collection, where })` |
+| `payload.findByID({ collection, id })` | `xenon.findById({ collection, id })` |
+| `depth: 2` | Explicit `populate: { author: { populate: { avatar: true } } }` |
+| `payload-types.ts` (`generate:types`) | Direct inference: `InferCollectionType<typeof posts>` |
+| Lexical / Slate JSON | ProseMirror / Tiptap JSON (`richText()`) |
+| `hooks.beforeChange` / `afterChange` | `hooks.beforeChange` / `hooks.afterChange` (same lifecycle names) |
+
+## Translating a collection
+
+```ts title="src/xenon.config.ts"
+import { defineBlock, defineCollection, defineConfig, blocks, media, relation, richText, text } from "xenon-cms";
+import { postgresAdapter } from "xenon-cms/postgres";
+import { s3StorageAdapter } from "xenon-cms/storage/s3";
+
+const heroBlock = defineBlock({
+  slug: "hero",
+  fields: {
+    heading: text({ required: true }),
+    image: media({ relationTo: "media" }),
+  },
+});
+
+export const posts = defineCollection({
+  slug: "posts",
+  slugFrom: "title",
+  drafts: true,
+  versions: { max: 25 },
+  trash: true,
+  access: {
+    read: ({ user }) => (user ? true : { status: { equals: "published" } }),
+    create: ({ user }) => Boolean(user),
+    update: ({ user }) => Boolean(user),
+    delete: ({ user }) => user?.role === "admin",
+  },
+  fields: {
+    title: text({ required: true }),
+    author: relation({ relationTo: "authors" }),
+    cover: media({ relationTo: "media" }),
+    body: richText(),
+    layout: blocks({ blocks: [heroBlock] }),
+  },
+});
+
+export default defineConfig({
+  collections: [posts, authors, mediaCollection],
+  db: postgresAdapter({ connectionString: process.env.DATABASE_URL! }),
+  storage: s3StorageAdapter({
+    bucket: process.env.S3_BUCKET!,
+    region: process.env.S3_REGION!,
+    accessKeyId: process.env.S3_ACCESS_KEY_ID!,
+    secretAccessKey: process.env.S3_SECRET_ACCESS_KEY!,
+  }),
+});
+```
+
+## Exporting & importing content
+
+Export your Payload collections via Payload's Local API or REST API into a `XenonExportBundle` (`version: 1`) and import directly with ID preservation so all `relation` and `media` references stay intact:
+
+```ts title="scripts/import-from-payload.ts"
+import { writeFileSync } from "node:fs";
+import type { XenonExportBundle } from "xenon-cms/server";
+
+// Map each Payload document into Xenon's raw bundle shape (preserving original IDs)
+const bundle: XenonExportBundle = {
+  version: 1,
+  exportedAt: new Date().toISOString(),
+  collections: {
+    posts: payloadPosts.map((doc) => ({
+      id: String(doc.id),
+      slug: doc.slug ?? null,
+      status: doc._status === "published" ? "published" : "draft",
+      data: {
+        title: doc.title,
+        author: typeof doc.author === "object" ? String(doc.author?.id) : doc.author ?? null,
+        cover: typeof doc.cover === "object" ? String(doc.cover?.id) : doc.cover ?? null,
+        body: convertLexicalToProseMirror(doc.body),
+      },
+      draftData: null,
+      createdAt: doc.createdAt,
+      updatedAt: doc.updatedAt,
+    })),
+  },
+  globals: {},
+};
+
+writeFileSync("payload-export.json", JSON.stringify(bundle, null, 2));
+```
+
+Then run:
+
+```bash
+bunx xenon-cms import payload-export.json --dry-run
+bunx xenon-cms import payload-export.json
+```
+
+See the [Data & Migration CLI](/docs/guides/cli-migrations) guide for import modes, seeding, and JSONB field rename/move helpers.

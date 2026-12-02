@@ -122,6 +122,8 @@ export interface PaginatedResult<T> {
 }
 
 export interface CreateRecordInput {
+  /** Optional explicit document ID to preserve (e.g. during `xenon import`). Generated via UUID when omitted. */
+  id?: string;
   collection: string;
   slug: string | null;
   status: DocumentStatus;
@@ -139,7 +141,7 @@ export interface CreateRecordInput {
   draftSearchText?: string | null;
 }
 
-export type UpdateRecordInput = Partial<Omit<CreateRecordInput, "collection">>;
+export type UpdateRecordInput = Partial<Omit<CreateRecordInput, "collection" | "id">>;
 
 /* ------------------------------- Versions (#15) ------------------------------ */
 
@@ -322,6 +324,11 @@ export interface DatabaseAdapter {
    * Returns how many were deleted.
    */
   deleteVersions?(collection: string, documentId: string, options?: { keep?: number }): Promise<number>;
+  /**
+   * Optional JSONB schema-evolution helper (#28): replaces stored `data` on a version snapshot
+   * during `xenon migrate rename/move --versions`. Returns `false` when not found.
+   */
+  updateVersionData?(collection: string, id: string, data: Record<string, unknown>): Promise<boolean>;
 
   /**
    * Scheduled publishing (#16). Optional: adapters that implement it store `publishAt` /

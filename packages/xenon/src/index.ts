@@ -105,6 +105,64 @@ export type {
   XenonImageSource,
   XenonImageStyle,
 } from "./core/image";
+export {
+  AI_TASKS,
+  AI_TEXT_FIELD_TYPES,
+  extractPlainTextForAi,
+  isAiTask,
+  plainTextToRichTextDoc,
+  resolveFieldAi,
+} from "./core/ai";
+export type { ResolvedFieldAi } from "./core/ai";
+export {
+  buildBlockItemSchema,
+  buildFieldSchema,
+  buildFieldsObjectSchema,
+  collectQueryableFields,
+  JSON_SCHEMA_DRAFT_2020_12,
+  makeNullableSchema,
+  richTextJsonSchema,
+  SYSTEM_JSON_SCHEMA_PROPERTIES,
+  UPLOAD_JSON_SCHEMA_PROPERTIES,
+  UPLOAD_META_INPUT_PROPERTIES,
+} from "./core/json-schema";
+export type { BuildFieldsSchemaOptions, JsonSchemaObject, SchemaMode } from "./core/json-schema";
+export { buildListQueryParams, buildReadQueryParams, generateOpenApiSpec } from "./openapi";
+export type {
+  GenerateOpenApiOptions,
+  OpenApiDocument,
+  OpenApiOperation,
+  OpenApiParameter,
+  OpenApiPathItem,
+  OpenApiRequestBody,
+  OpenApiResponse,
+} from "./openapi";
+export { appendReadParams, createXenonClient } from "./client";
+export type {
+  ClientCompleteUploadOptions,
+  ClientCreateOptions,
+  ClientDeleteOptions,
+  ClientDuplicateOptions,
+  ClientFindByIdOptions,
+  ClientFindBySlugOptions,
+  ClientFindOptions,
+  ClientGlobalGetOptions,
+  ClientGlobalUnpublishOptions,
+  ClientGlobalUpdateOptions,
+  ClientHeadersInit,
+  ClientIdActionOptions,
+  ClientMediaReference,
+  ClientMediaReferencesOptions,
+  ClientMediaReferencesResult,
+  ClientPresignedUpload,
+  ClientPresignUploadOptions,
+  ClientReadQueryParams,
+  ClientRequestOptions,
+  ClientUpdateOptions,
+  ClientUploadFile,
+  XenonClient,
+  XenonClientOptions,
+} from "./client";
 export type * from "./core/types";
 export type * from "./adapters/types";
 export { SlugConflictError, UniqueConflictError, UpdateConflictError } from "./adapters/types";

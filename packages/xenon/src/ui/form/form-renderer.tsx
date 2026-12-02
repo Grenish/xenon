@@ -5,6 +5,7 @@ import { isConditionMet } from "../../core/condition";
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel, FieldLegend, FieldSet } from "../components/field";
 import { useFieldComponent } from "../shared/admin-extensions";
 import type { ClientField } from "../shared/client-config";
+import { FieldAiActions } from "./ai-actions";
 import { BooleanField, NumberField, SelectField, TextareaField, TextField } from "./basic-fields";
 import { ArrayField, BlocksField, GroupField } from "./container-fields";
 import { MediaField } from "./media-field";
@@ -72,7 +73,10 @@ export function FormRenderer({ fields, data, onChange, errors = {}, disabled, pa
       </FieldSet>;
     }
     return <Field key={field.name} data-invalid={!!error} data-disabled={disabled || field.admin.readOnly}>
-      <FieldLabel id={`${id}-label`} htmlFor={id}>{field.label}{required}</FieldLabel>
+      <div className="xe:flex xe:items-center xe:justify-between xe:gap-2">
+        <FieldLabel id={`${id}-label`} htmlFor={id}>{field.label}{required}</FieldLabel>
+        <FieldAiActions field={field} path={key} value={data[field.name]} disabled={disabled} onApply={(next) => onChange(field.name, next)} />
+      </div>
       {control}
       {description ? <FieldDescription id={`${id}-description`}>{description}</FieldDescription> : null}
       {error ? <FieldError id={`${id}-error`}>{error}</FieldError> : null}

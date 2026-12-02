@@ -160,6 +160,7 @@ export function AdminApp({ initialData, apiPath, action, router: hostRouter, fal
       auth={shell.auth}
       branding={shell.branding}
       components={components}
+      ai={shell.ai}
     >
       <AdminRouteView data={data} />
     </AdminRoot>

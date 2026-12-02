@@ -18,6 +18,7 @@ import type { ClientCollection } from "../shared/client-config";
 import { AdminLink, useAdminRouter } from "../shared/router";
 import { adminRoutes, type ActionResult, type AdminDoc, type AdminMediaReferencesResult } from "../shared/services";
 import { FileDropzone } from "./file-dropzone";
+import { FieldAiActions, FormDocumentProvider } from "./ai-actions";
 import { FocalPointPicker, type FocalPoint } from "./focal-point-picker";
 import { FormRenderer } from "./form-renderer";
 import { RichTextEditor } from "./rich-text-editor";
@@ -395,9 +396,26 @@ export function DocumentEditor({ collection, doc }: { collection: ClientCollecti
 
   const hasPublishing = isDraftsEnabled || collection.slugFrom || current?.slug;
   const visibleProperties = propertyFields.some((field) => !field.admin.hidden);
+  const aiDocument = useMemo(
+    () => ({
+      ...(current?.data ?? {}),
+      ...data,
+    }),
+    [current?.data, data],
+  );
+  const formDocContext = useMemo(
+    () => ({
+      kind: "collection" as const,
+      collection: collection.slug,
+      documentId: current?.id,
+      isUpload: Boolean(collection.upload),
+      document: aiDocument,
+    }),
+    [collection.slug, collection.upload, current?.id, aiDocument],
+  );
 
   // Full-bleed on the sheet: the canvas on the left, the inspector as a ruled column on the right.
-  return <PreviewSplitPane open={previewOpen} kind="collection" slug={collection.slug} id={current?.id} liveDoc={liveDoc} formData={data} docSlug={slugEdit} savedVersion={current?.updatedAt} onClose={() => setPreviewOpen(false)}>
+  return <FormDocumentProvider value={formDocContext}><PreviewSplitPane open={previewOpen} kind="collection" slug={collection.slug} id={current?.id} liveDoc={liveDoc} formData={data} docSlug={slugEdit} savedVersion={current?.updatedAt} onClose={() => setPreviewOpen(false)}>
   <div data-xe-full className="xe:flex xe:flex-col xe:lg:grid xe:lg:min-h-[calc(100dvh-3.5rem-2px)] xe:lg:grid-cols-[minmax(0,1fr)_21rem]">
     <div className="xe:flex xe:min-w-0 xe:flex-col xe:gap-6 xe:px-4 xe:pt-6 xe:pb-10 xe:sm:px-8 xe:lg:pt-10">
       {readOnly ? <LockBanner presence={presence} singular={collection.labels.singular.toLowerCase()} dirty={dirty} /> : null}
@@ -431,13 +449,21 @@ export function DocumentEditor({ collection, doc }: { collection: ClientCollecti
       {canvasMode ? <article className="xe:mx-auto xe:flex xe:w-full xe:max-w-[46rem] xe:flex-col">
         <h1 className="xe:sr-only">{docLabel}</h1>
         {titleField ? <div className="xe:flex xe:flex-col xe:gap-1.5">
-          <TitleInput id={`${canvasId}-title`} label={titleField.label} value={typeof data[titleField.name] === "string" ? data[titleField.name] as string : ""}
-            placeholder={titleField.admin.placeholder ?? `Untitled ${collection.labels.singular.toLowerCase()}`} maxLength={titleField.maxLength} disabled={locked || titleField.admin.readOnly}
-            error={fieldErrors[titleField.name]} onChange={(value) => change(titleField.name, value === "" && titleField.defaultValue !== "" ? null : value)}
-            onEnter={() => document.getElementById(`${canvasId}-body`)?.focus()} />
+          <div className="xe:flex xe:items-start xe:justify-between xe:gap-2">
+            <div className="xe:min-w-0 xe:flex-1">
+              <TitleInput id={`${canvasId}-title`} label={titleField.label} value={typeof data[titleField.name] === "string" ? data[titleField.name] as string : ""}
+                placeholder={titleField.admin.placeholder ?? `Untitled ${collection.labels.singular.toLowerCase()}`} maxLength={titleField.maxLength} disabled={locked || titleField.admin.readOnly}
+                error={fieldErrors[titleField.name]} onChange={(value) => change(titleField.name, value === "" && titleField.defaultValue !== "" ? null : value)}
+                onEnter={() => document.getElementById(`${canvasId}-body`)?.focus()} />
+            </div>
+            <FieldAiActions field={titleField} path={titleField.name} value={data[titleField.name]} disabled={locked} onApply={(next) => change(titleField.name, next)} />
+          </div>
         </div> : null}
         {bodyField ? <div className="xe:mt-5 xe:flex xe:flex-col xe:gap-1.5">
-          <span id={`${canvasId}-body-label`} className="xe:sr-only">{bodyField.label}</span>
+          <div className="xe:flex xe:items-center xe:justify-end">
+            <span id={`${canvasId}-body-label`} className="xe:sr-only">{bodyField.label}</span>
+            <FieldAiActions field={bodyField} path={bodyField.name} value={data[bodyField.name]} disabled={locked} onApply={(next) => change(bodyField.name, next)} />
+          </div>
           <RichTextEditor variant="canvas" field={bodyField} id={`${canvasId}-body`} value={data[bodyField.name]} disabled={locked}
             aria-invalid={!!fieldErrors[bodyField.name]} aria-describedby={fieldErrors[bodyField.name] ? `${canvasId}-body-error` : undefined}
             onChange={(value) => change(bodyField.name, value)} />
@@ -585,7 +611,7 @@ export function DocumentEditor({ collection, doc }: { collection: ClientCollecti
       <AlertDialogFooter><AlertDialogCancel disabled={!!pending}>Keep it</AlertDialogCancel><AlertDialogAction variant="destructive" disabled={!!pending} onClick={() => void remove()}>{pending === "remove" ? <Spinner /> : <RiDeleteBinLine data-icon="inline-start" />}{collection.trash ? (mediaRefs?.total ? "Move to trash anyway" : "Move to trash") : (mediaRefs?.total ? "Delete anyway" : "Delete permanently")}</AlertDialogAction></AlertDialogFooter>
     </AlertDialogContent></AlertDialog>
   </div>
-  </PreviewSplitPane>;
+  </PreviewSplitPane></FormDocumentProvider>;
 }
 
 /** Large borderless title that grows with its content; Enter moves into the body. */

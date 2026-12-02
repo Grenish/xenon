@@ -1,0 +1,129 @@
+---
+title: OpenAPI 3.1 & Typed Client
+description: Serve an OpenAPI 3.1.0 spec at /{api}/_openapi.json and query your REST API from external apps with createXenonClient.
+---
+
+## OpenAPI 3.1 specification
+
+Every Xenon HTTP handler (`createHandler`, `createApiHandler`, `createXenonAstro`, `createXenonTanStack`, `createXenonReactRouter`, `createXenonWorker`) serves a live **OpenAPI 3.1.0** document (JSON Schema Draft 2020-12) at:
+
+```text
+GET {api}/_openapi.json
+```
+
+The schema for every collection, global, field, nested `group`/`array`/`blocks`, upload metadata (`focalX`, `focalY`, `blurDataURL`), versions, schedule, and media reference route is generated directly from your `xenon.config.ts` using the same JSON Schema builders as the [MCP server](/docs/guides/mcp), so API docs and AI tooling never drift.
+
+### Visibility & authentication
+
+Because the spec exposes every collection slug and field definition, `{api}/_openapi.json` **requires authentication by default** (either a BetterAuth admin session cookie or an `Authorization: Bearer <api-key>` header). You can open it publicly or disable it in `defineConfig`:
+
+```ts title="xenon.config.ts"
+import { defineConfig } from "xenon-cms";
+
+export default defineConfig({
+  collections: [posts, media],
+  openapi: {
+    public: true, // expose without auth (default: false)
+    title: "Acme Content API",
+    version: "1.0.0",
+    description: "Public headless CMS endpoints for web and mobile apps.",
+  },
+});
+```
+
+Pass `openapi: false` to disable the endpoint completely (returns `404 Not Found`).
+
+### Programmatic generation
+
+Generate the spec at build time (for static docs, Scalar, Swagger UI, or SDK codegen) using `generateOpenApiSpec` from `xenon-cms` or `xenon-cms/http`:
+
+```ts
+import { generateOpenApiSpec } from "xenon-cms/http";
+import config from "./xenon.config";
+
+const spec = generateOpenApiSpec(config, {
+  serverUrl: "https://cms.example.com/api/xenon",
+});
+```
+
+## Typed HTTP client (`createXenonClient`)
+
+`createXenonClient<typeof config>()` is an isomorphic, zero-dependency Web Fetch client exported directly from `xenon-cms`. Use it in React Native / Expo apps, separate frontend repos, Cloudflare Workers, Deno, Bun, or Node scripts.
+
+```ts
+import { createXenonClient } from "xenon-cms";
+import type config from "../cms/xenon.config";
+
+const client = createXenonClient<typeof config>({
+  baseURL: "https://cms.example.com/api/xenon",
+  apiKey: process.env.XENON_API_KEY, // optional Bearer key
+});
+```
+
+### Querying with typed `select` and `populate`
+
+The client mirrors the Local API's exact type inference, including projection (`select`) and relation/media expansion (`populate`):
+
+```ts
+const posts = await client.find({
+  collection: "posts",
+  where: { featured: { equals: true } },
+  sort: "-createdAt",
+  limit: 10,
+  select: { title: true, slug: true, cover: true },
+  populate: { cover: true },
+});
+
+// Fully typed: `post.title` is string, `post.cover` is the populated Media doc (or null)
+const post = await client.findBySlug({
+  collection: "posts",
+  slug: "hello-world",
+  populate: { cover: true },
+});
+
+const settings = await client.getGlobal({ slug: "site-settings" });
+```
+
+### Writes, uploads & concurrency
+
+```ts
+// Create & publish (or pass `draft: true`)
+const created = await client.create({
+  collection: "posts",
+  data: { title: "Release 1.0", body: { type: "doc", content: [] } },
+});
+
+// Update with optimistic concurrency (`If-Match`)
+await client.update({
+  collection: "posts",
+  id: created.id,
+  data: { title: "Release 1.0 (Updated)" },
+  expectedUpdatedAt: created.updatedAt,
+});
+
+// Multipart upload from browser File or Uint8Array
+const asset = await client.create({
+  collection: "media",
+  data: { alt: "Hero banner", focalX: 0.4, focalY: 0.3 },
+  file: { data: pngBytes, name: "hero.png", type: "image/png" },
+});
+
+// Fetch OpenAPI 3.1 document through the configured auth headers
+const spec = await client.openApi();
+```
+
+### Error handling & custom `fetch`
+
+Non-2xx responses throw a typed `XenonError` (`err.code`, `err.status`, `err.issues`). `findById` and `getGlobal` return `null` on `404`. Pass custom `fetch`, dynamic `headers`, or `fetchOptions` (for example Next.js `next: { revalidate: 60 }`) per client or per request:
+
+```ts
+const client = createXenonClient<typeof config>({
+  baseURL: "https://cms.example.com/api/xenon",
+  headers: async () => ({ Authorization: `Bearer ${await getToken()}` }),
+});
+
+await client.find({
+  collection: "posts",
+  fetchOptions: { cache: "no-store" },
+});
+```
