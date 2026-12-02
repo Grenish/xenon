@@ -23,9 +23,17 @@ describe("editor translations", () => {
     expect(translationStatus(posts.fields, data, "en")).toEqual([2, 3]);
     expect(translationStatus(posts.fields, data, "fr")).toEqual([2, 3]);
     expect(editorValues(posts.fields, data, "fr").title).toBe("Un");
-    expect(normalizeFormData(posts.fields, { ...data, title: { en: "One", fr: "" } }).title).toEqual({ en: "One", fr: null });
+    expect(normalizeFormData(posts.fields, { ...data, title: withTranslation(title, data.title, "", "fr") }).title).toEqual({ en: "One", fr: null });
     expect(validateFields(posts.fields, data, false)).toEqual({});
     expect(prefillUploadData(posts, "my-file.png").title).toEqual({ en: "My file" });
+  });
+
+  test("saving preserves explicit API blanks and clearing edits only the active translation", () => {
+    const title = { ...posts.fields[0]!, defaultValue: "" };
+    const stored = { en: "One", fr: "", de: "Eins" };
+    const changed = withTranslation(title, stored, "", "de");
+    expect(normalizeFormData([title], { title: changed }).title).toEqual({ en: "One", fr: "", de: null });
+    expect(normalizeFormData(posts.fields, { title: stored }).title).toEqual(stored);
   });
 
   test("overrides interpolate by name and missing entries fall back to English", () => {

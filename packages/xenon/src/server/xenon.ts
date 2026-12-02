@@ -294,7 +294,7 @@ export function createXenon<Cfg extends XenonConfig>(
       collection: collection.slug,
       slug: null,
       status: "draft",
-      data: readFields(collection.fields, data, loc, { ...ctx, locale: ctx.locale === "all" ? undefined : ctx.locale }),
+      data: readFields(collection.fields, data, loc, ctx.locale === "all" ? { locale: loc?.defaultLocale, fallbackLocale: false } : ctx),
       draftData: null,
       createdAt: now,
       updatedAt: now,

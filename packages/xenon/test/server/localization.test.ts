@@ -11,6 +11,7 @@ const fields = {
   title: text({ localized: true, required: true }),
   featured: boolean({ localized: true }),
   rank: number({ localized: true }),
+  links: array({ localized: true, fields: { label: text() } }),
   section: group({ localized: true, fields: { name: text({ required: true }), secret: text({ access: { read: () => false, update: () => false } }) } }),
   notes: array({ fields: { caption: text({ localized: true }), code: text() } }),
   layout: blocks({ blocks: [quote] }),
@@ -96,6 +97,8 @@ for (const [adapter, make] of [["memory", memoryAdapter], ["pglite", pgliteAdapt
       const subset = { id: { in: [id, other.id] } };
       const found = await cms.find({ collection, where: subset, sort: "title", locale: "fr" });
       expect(found.docs.map(d => d.title)).toEqual(["Legacy", "Zulu"]);
+      expect((await cms.find({ collection, where: subset, sort: "title", locale: "all" })).docs.map(d => d.id)).toEqual([other.id, id]);
+      expect((await cms.find({ collection, where: { ...subset, title: { equals: "Alpha" } }, locale: "all" })).docs.map(d => d.id)).toEqual([other.id]);
       expect((await cms.find({ collection, locale: "fr", where: { ...subset, "section.name": { equals: "Legacy group" } } })).docs.map(d => d.id)).toEqual([id]);
       expect((await cms.find({ collection, locale: "fr", where: { rank: { equals: 0 }, featured: { equals: false } } })).docs.map(d => d.id)).toEqual([other.id]);
       expect((await cms.find({ collection, locale: "en", search: "Zulu" })).docs.map(d => d.id)).toContain(other.id);
@@ -125,6 +128,20 @@ for (const [adapter, make] of [["memory", memoryAdapter], ["pglite", pgliteAdapt
       await cms.update({ collection, id: doc.id, data: { sharedBody: link } });
       const shared = await cms.findById({ collection, id: doc.id, locale: "all" });
       expect(shared?.sharedBody?.content?.[0]?.content?.[0]?.marks?.[0]?.attrs?.href).toBe("/read/Target");
+    });
+
+    test("fallback preserves explicit empty values and all-mode writes replace only supplied maps", async () => {
+      const doc = await cms.create({ collection, data: { title: "Original", featured: true, rank: 7, links: [{ label: "Main" }], section: { name: "Shared" } } });
+      const key = { collection, id: doc.id };
+      await cms.update({ ...key, locale: "fr", data: { title: "", featured: false, rank: 0, links: [] } });
+      expect(await cms.findById({ ...key, locale: "fr-CA" })).toMatchObject({ title: "", featured: false, rank: 0, links: [] });
+      const saved = await cms.update({ ...key, locale: "all", data: { title: { en: "New" } } });
+      expect(saved.title).toEqual({ en: "New" });
+      expect(saved.featured).toEqual({ en: true, fr: false });
+      await cms.update({ ...key, locale: "fr", data: { featured: null } });
+      expect(await cms.findById({ ...key, locale: "fr" })).toMatchObject({ title: "New", featured: true, rank: 0, links: [] });
+      await cms.update({ ...key, locale: "all", data: { rank: { fr: 9 } } });
+      expect((await cms.find({ collection, locale: "all", fallbackLocale: "fr", where: { id: { equals: doc.id }, rank: { equals: 9 } } })).docs).toHaveLength(0);
     });
 
     test("a stale whole-document revision cannot erase a saved translation", async () => {

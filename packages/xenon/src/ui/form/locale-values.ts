@@ -7,9 +7,15 @@ export function translationValue(field: ClientField, value: unknown, locale?: st
   return field.localized && isObject(value) ? value[locale ?? field.defaultLocale ?? ""] : value;
 }
 
+export function isTextInput(field: ClientField): boolean {
+  return field.type === "text" || field.type === "textarea" || field.type === "email" || field.type === "url" || field.type === "date";
+}
+
 export function withTranslation(field: ClientField, previous: unknown, next: unknown, locale?: string): unknown {
   const code = locale ?? field.defaultLocale;
-  return field.localized && code ? { ...(isObject(previous) ? previous : {}), [code]: next } : next;
+  if (!field.localized || !code) return next;
+  const value = next === "" && isTextInput(field) ? null : next;
+  return { ...(isObject(previous) ? previous : {}), [code]: value };
 }
 
 /** Form data as the active translation for titles, slug previews and live previews. */
