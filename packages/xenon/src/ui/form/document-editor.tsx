@@ -2,7 +2,7 @@
 
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
-import { RiCalendarScheduleLine, RiFileCopyLine, RiHistoryLine, RiMoreLine, RiDeleteBinLine, RiEditLine, RiEyeLine, RiEyeOffLine, RiLockLine, RiSave3Line } from "@remixicon/react";
+import { RiAlertLine, RiCalendarScheduleLine, RiFileCopyLine, RiHistoryLine, RiLinksLine, RiMoreLine, RiDeleteBinLine, RiEditLine, RiEyeLine, RiEyeOffLine, RiLockLine, RiSave3Line } from "@remixicon/react";
 import { StatusBadge, timeAgo, formatDate } from "../admin/format";
 import { registerDirtyBlocker } from "../admin/dirty-guard";
 import { useShellBar } from "../admin/shell-bar";
@@ -15,9 +15,10 @@ import { Spinner } from "../components/spinner";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../components/tooltip";
 import { useAdmin } from "../shared/admin-context";
 import type { ClientCollection } from "../shared/client-config";
-import { useAdminRouter } from "../shared/router";
-import { adminRoutes, type ActionResult, type AdminDoc } from "../shared/services";
+import { AdminLink, useAdminRouter } from "../shared/router";
+import { adminRoutes, type ActionResult, type AdminDoc, type AdminMediaReferencesResult } from "../shared/services";
 import { FileDropzone } from "./file-dropzone";
+import { FocalPointPicker, type FocalPoint } from "./focal-point-picker";
 import { FormRenderer } from "./form-renderer";
 import { RichTextEditor } from "./rich-text-editor";
 import { SlugEditor } from "./slug-editor";
@@ -30,6 +31,12 @@ import { ScheduleDialog, ScheduleSummary } from "./schedule-dialog";
 import { useAutosave } from "./use-autosave";
 import { VersionHistory } from "./version-history";
 
+function initialFocalPoint(doc: AdminDoc | null): FocalPoint {
+  const x = typeof doc?.data.focalX === "number" ? doc.data.focalX : 0.5;
+  const y = typeof doc?.data.focalY === "number" ? doc.data.focalY : 0.5;
+  return { x, y };
+}
+
 export function DocumentEditor({ collection, doc }: { collection: ClientCollection; doc: AdminDoc | null }) {
   const { basePath, services } = useAdmin();
   const router = useAdminRouter();
@@ -37,6 +44,11 @@ export function DocumentEditor({ collection, doc }: { collection: ClientCollecti
   const [data, setData] = useState<Record<string, unknown>>(() => initialData(collection, doc));
   const [baseline, setBaseline] = useState(() => JSON.stringify(initialData(collection, doc)));
   const [file, setFile] = useState<File | null>(null);
+  const [filePreviewUrl, setFilePreviewUrl] = useState<string | null>(null);
+  const [focal, setFocal] = useState<FocalPoint>(() => initialFocalPoint(doc));
+  const [focalBaseline, setFocalBaseline] = useState<FocalPoint>(() => initialFocalPoint(doc));
+  const [mediaRefs, setMediaRefs] = useState<AdminMediaReferencesResult | null>(null);
+  const [refsLoading, setRefsLoading] = useState(false);
   /** Unsaved slug edit: a string sets it by hand, `null` = back to automatic, `undefined` = none. */
   const [slugEdit, setSlugEdit] = useState<string | null | undefined>(undefined);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
@@ -56,7 +68,36 @@ export function DocumentEditor({ collection, doc }: { collection: ClientCollecti
   const alertRef = useRef<HTMLDivElement>(null);
   const actionsButton = useRef<HTMLButtonElement>(null);
   const isDraftsEnabled = collection.drafts && !collection.upload;
-  const dirty = JSON.stringify(data) !== baseline || file !== null || slugEdit !== undefined;
+  const activeMime = file ? file.type : (typeof current?.data.mimeType === "string" ? current.data.mimeType : null);
+  const isImageAsset = Boolean(collection.upload && activeMime?.startsWith("image/") && activeMime !== "image/svg+xml");
+  const activeImageUrl = filePreviewUrl ?? (typeof current?.data.url === "string" ? current.data.url : null);
+  const focalDirty = isImageAsset && (focal.x !== focalBaseline.x || focal.y !== focalBaseline.y);
+  const dirty = JSON.stringify(data) !== baseline || file !== null || slugEdit !== undefined || focalDirty;
+
+  useEffect(() => {
+    if (!file || !file.type.startsWith("image/")) {
+      setFilePreviewUrl(null);
+      return;
+    }
+    const url = URL.createObjectURL(file);
+    setFilePreviewUrl(url);
+    return () => URL.revokeObjectURL(url);
+  }, [file]);
+
+  // Fetch media references on upload edit screens (and refresh when delete dialog opens).
+  useEffect(() => {
+    if (!collection.upload || !current?.id || !services.references) return;
+    let active = true;
+    setRefsLoading(true);
+    void services.references({ collection: collection.slug, id: current.id }).then((res) => {
+      if (!active) return;
+      if (res.ok) setMediaRefs(res.data);
+      setRefsLoading(false);
+    }).catch(() => {
+      if (active) setRefsLoading(false);
+    });
+    return () => { active = false; };
+  }, [collection.upload, collection.slug, current?.id, services, confirmDelete]);
   const title = documentTitle(collection, data);
   const canvasId = useId();
   // Document canvas: the title field and the first rich-text field form the writing surface.
@@ -143,7 +184,9 @@ export function DocumentEditor({ collection, doc }: { collection: ClientCollecti
 
   function accept(saved: AdminDoc) {
     const next = initialData(collection, saved);
+    const nextFocal = initialFocalPoint(saved);
     setCurrent(saved); setData(next); setBaseline(JSON.stringify(next)); setFile(null); setSlugEdit(undefined);
+    setFocal(nextFocal); setFocalBaseline(nextFocal);
     setFieldErrors({}); setFormError("");
   }
 
@@ -156,7 +199,8 @@ export function DocumentEditor({ collection, doc }: { collection: ClientCollecti
     busy.current = true;
     setPending(draft ? "save" : "publish");
     try {
-      const payload = normalizeFormData(collection.fields, data);
+      const normalized = normalizeFormData(collection.fields, data);
+      const payload = isImageAsset ? { ...normalized, focalX: focal.x, focalY: focal.y } : normalized;
       const result = collection.upload && file ? await services.upload({ collection: collection.slug, id: current?.id, file, data: payload, expectedUpdatedAt }) :
         await services.save({ collection: collection.slug, id: current?.id, data: payload, draft, expectedUpdatedAt, ...(slugEdit !== undefined ? { slug: slugEdit } : {}) });
       if (!result.ok) {
@@ -358,14 +402,26 @@ export function DocumentEditor({ collection, doc }: { collection: ClientCollecti
       {readOnly ? <LockBanner presence={presence} singular={collection.labels.singular.toLowerCase()} dirty={dirty} /> : null}
       {formError ? <Alert ref={alertRef} tabIndex={-1} variant="destructive" className="xe:mx-auto xe:w-full xe:max-w-[46rem]"><AlertTitle>We couldn’t save your changes</AlertTitle><AlertDescription>{formError}</AlertDescription></Alert> : null}
 
-      {collection.upload ? <section className="xe:mx-auto xe:flex xe:w-full xe:max-w-[46rem] xe:flex-col xe:gap-3">
+      {collection.upload ? <section className="xe:mx-auto xe:flex xe:w-full xe:max-w-[46rem] xe:flex-col xe:gap-4">
         <div className="xe:flex xe:flex-col xe:gap-1">
           <h1 className="xe:text-[22px] xe:font-semibold xe:leading-tight xe:tracking-[-0.01em]">{current ? title : `Upload to ${collection.labels.plural.toLowerCase()}`}</h1>
           <p className="xe:text-sm xe:text-muted-foreground">{current ? "Keep this file or drop in a replacement." : "Choose the file you want to add to your library."}</p>
         </div>
-        <FileDropzone file={file} onChange={setFile} disabled={locked} accept={collection.upload.mimeTypes?.join(",")}
+        <FileDropzone file={file} onChange={(nextFile) => { setFile(nextFile); if (nextFile) setFocal({ x: 0.5, y: 0.5 }); else setFocal(focalBaseline); }} disabled={locked} accept={collection.upload.mimeTypes?.join(",")}
           url={typeof current?.data.url === "string" ? current.data.url : null} filename={typeof current?.data.filename === "string" ? current.data.filename : null} mimeType={typeof current?.data.mimeType === "string" ? current.data.mimeType : null} />
-        <div className="xe:mt-4 xe:flex xe:flex-col xe:gap-4">
+        {isImageAsset && activeImageUrl ? (
+          <FocalPointPicker
+            src={activeImageUrl}
+            alt={title}
+            value={focal}
+            onChange={setFocal}
+            disabled={locked}
+            width={!file && typeof current?.data.width === "number" ? current.data.width : null}
+            height={!file && typeof current?.data.height === "number" ? current.data.height : null}
+            blurDataURL={!file && typeof current?.data.blurDataURL === "string" ? current.data.blurDataURL : null}
+          />
+        ) : null}
+        <div className="xe:mt-2 xe:flex xe:flex-col xe:gap-4">
           <h2 className="xe:text-[15px] xe:font-semibold">Details</h2>
           <FormRenderer fields={collection.fields.filter((field) => field.admin.position !== "sidebar")} data={data} disabled={locked} errors={fieldErrors} onChange={change} />
         </div>
@@ -414,10 +470,51 @@ export function DocumentEditor({ collection, doc }: { collection: ClientCollecti
           {current ? <div className="xe:flex xe:items-center xe:justify-between xe:gap-3"><dt className="xe:text-muted-foreground">Created</dt><dd><Tooltip><TooltipTrigger render={<time dateTime={current.createdAt} tabIndex={0} suppressHydrationWarning />}>{timeAgo(current.createdAt)}</TooltipTrigger><TooltipContent>{formatDate(current.createdAt)}</TooltipContent></Tooltip></dd></div> : null}
         </dl>
       </section> : null}
-      {visibleProperties ? <section className="xe:flex xe:flex-col xe:gap-4 xe:px-5 xe:py-4">
+      {visibleProperties ? <section className="xe:flex xe:flex-col xe:gap-4 xe:border-b xe:border-border xe:px-5 xe:py-4">
         <h2 className="xe:text-[13px] xe:font-semibold">Details</h2>
         <FormRenderer fields={propertyFields} data={data} onChange={change} errors={fieldErrors} disabled={locked} />
       </section> : null}
+      {collection.upload && current ? (
+        <section className="xe:flex xe:flex-col xe:gap-2.5 xe:px-5 xe:py-4">
+          <div className="xe:flex xe:items-center xe:justify-between xe:gap-2">
+            <h2 className="xe:inline-flex xe:items-center xe:gap-1.5 xe:text-[13px] xe:font-semibold">
+              <RiLinksLine className="xe:size-3.5 xe:text-muted-foreground" aria-hidden />
+              Used in
+            </h2>
+            {mediaRefs ? (
+              <span className="xe:text-xs xe:tabular-nums xe:text-muted-foreground">{mediaRefs.total}</span>
+            ) : null}
+          </div>
+          {refsLoading && !mediaRefs ? (
+            <p className="xe:flex xe:items-center xe:gap-1.5 xe:text-xs xe:text-muted-foreground">
+              <Spinner /> Checking references…
+            </p>
+          ) : mediaRefs && mediaRefs.total > 0 ? (
+            <ul className="xe:flex xe:flex-col xe:gap-1.5 xe:text-xs">
+              {mediaRefs.references.slice(0, 8).map((ref) => {
+                const href = ref.kind === "global"
+                  ? adminRoutes.global(basePath, ref.collection)
+                  : adminRoutes.edit(basePath, ref.collection, ref.id);
+                return (
+                  <li key={`${ref.kind}:${ref.collection}:${ref.id}`} className="xe:flex xe:flex-col xe:gap-0.5 xe:rounded xe:border xe:border-border xe:bg-muted/30 xe:px-2.5 xe:py-1.5">
+                    <AdminLink href={href} className="xe:truncate xe:font-medium xe:text-foreground xe:hover:underline xe:underline-offset-4">
+                      {ref.title}
+                    </AdminLink>
+                    <span className="xe:truncate xe:text-[11px] xe:text-muted-foreground">
+                      {ref.collectionLabel} · {ref.fields.join(", ")}
+                    </span>
+                  </li>
+                );
+              })}
+              {mediaRefs.total > 8 ? (
+                <li className="xe:text-[11px] xe:text-muted-foreground">+{mediaRefs.total - 8} more</li>
+              ) : null}
+            </ul>
+          ) : (
+            <p className="xe:text-xs xe:text-muted-foreground">Not referenced by any document.</p>
+          )}
+        </section>
+      ) : null}
       <div className="xe:mt-auto xe:flex xe:flex-col xe:gap-1.5 xe:border-t xe:border-border xe:bg-muted/60 xe:px-5 xe:py-3 xe:text-xs xe:text-muted-foreground">
         {bodyField ? <p><span className="xe:tabular-nums xe:text-foreground">{words === 1 ? "1 word" : `${words.toLocaleString()} words`}</span> · {Math.max(1, Math.round(words / 220))} min read</p> : null}
         <p>{isDraftsEnabled ? <><Kbd>⌘S</Kbd> save draft · <Kbd>⌘↵</Kbd> publish</> : <><Kbd>⌘S</Kbd> save</>}</p>
@@ -445,7 +542,46 @@ export function DocumentEditor({ collection, doc }: { collection: ClientCollecti
       }}>Discard changes</AlertDialogAction></AlertDialogFooter>
     </AlertDialogContent></AlertDialog>
     <AlertDialog open={confirmDelete} onOpenChange={(open) => { if (!pending) setConfirmDelete(open); }}><AlertDialogContent finalFocus={actionsButton}><AlertDialogHeader><AlertDialogTitle>{collection.trash ? "Move" : "Delete"} this {collection.labels.singular.toLowerCase()}{collection.trash ? " to the trash" : ""}?</AlertDialogTitle><AlertDialogDescription>{collection.trash ? `“${title}” leaves the site now. You can restore it from the trash.` : `“${title}” will be permanently deleted. This can’t be undone.`}</AlertDialogDescription></AlertDialogHeader>
-      <AlertDialogFooter><AlertDialogCancel disabled={!!pending}>Keep it</AlertDialogCancel><AlertDialogAction variant="destructive" disabled={!!pending} onClick={() => void remove()}>{pending === "remove" ? <Spinner /> : <RiDeleteBinLine data-icon="inline-start" />}{collection.trash ? "Move to trash" : "Delete permanently"}</AlertDialogAction></AlertDialogFooter>
+      {collection.upload ? (
+        refsLoading ? (
+          <p role="status" className="xe:flex xe:items-center xe:gap-2 xe:text-xs xe:text-muted-foreground">
+            <Spinner /> Checking where this file is used…
+          </p>
+        ) : mediaRefs && mediaRefs.total > 0 ? (
+          <div role="alert" className="xe:flex xe:flex-col xe:gap-2 xe:rounded-md xe:border xe:border-destructive/40 xe:bg-destructive/5 xe:p-3 xe:text-sm">
+            <p className="xe:flex xe:items-center xe:gap-1.5 xe:font-medium xe:text-destructive">
+              <RiAlertLine className="xe:size-4 xe:shrink-0" aria-hidden />
+              Used in {mediaRefs.total} {mediaRefs.total === 1 ? "document" : "documents"}
+            </p>
+            <p className="xe:text-xs xe:text-muted-foreground">
+              Deleting this file will leave missing media references in the documents below. You can still continue if you want to remove it anyway.
+            </p>
+            <ul className="xe:flex xe:max-h-40 xe:flex-col xe:gap-1 xe:overflow-y-auto xe:text-xs">
+              {mediaRefs.references.map((ref) => {
+                const href = ref.kind === "global"
+                  ? adminRoutes.global(basePath, ref.collection)
+                  : adminRoutes.edit(basePath, ref.collection, ref.id);
+                return (
+                  <li key={`${ref.kind}:${ref.collection}:${ref.id}`} className="xe:flex xe:items-center xe:justify-between xe:gap-2 xe:rounded xe:bg-background/80 xe:px-2 xe:py-1">
+                    <AdminLink href={href} onClick={() => setConfirmDelete(false)} className="xe:truncate xe:font-medium xe:underline xe:underline-offset-4">
+                      {ref.title}
+                    </AdminLink>
+                    <span className="xe:shrink-0 xe:text-[11px] xe:text-muted-foreground">
+                      {ref.collectionLabel} ({ref.fields.join(", ")})
+                    </span>
+                  </li>
+                );
+              })}
+              {mediaRefs.total > mediaRefs.references.length ? (
+                <li className="xe:px-2 xe:py-0.5 xe:text-[11px] xe:text-muted-foreground">
+                  +{mediaRefs.total - mediaRefs.references.length} more
+                </li>
+              ) : null}
+            </ul>
+          </div>
+        ) : null
+      ) : null}
+      <AlertDialogFooter><AlertDialogCancel disabled={!!pending}>Keep it</AlertDialogCancel><AlertDialogAction variant="destructive" disabled={!!pending} onClick={() => void remove()}>{pending === "remove" ? <Spinner /> : <RiDeleteBinLine data-icon="inline-start" />}{collection.trash ? (mediaRefs?.total ? "Move to trash anyway" : "Move to trash") : (mediaRefs?.total ? "Delete anyway" : "Delete permanently")}</AlertDialogAction></AlertDialogFooter>
     </AlertDialogContent></AlertDialog>
   </div>
   </PreviewSplitPane>;

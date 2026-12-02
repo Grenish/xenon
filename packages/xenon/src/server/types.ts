@@ -3,6 +3,7 @@
  */
 import type { PaginatedResult, StoredFile, VersionAuthor, VersionKind, Where } from "../adapters/types";
 import type { AuditLogEntry } from "./audit";
+import type { MediaReference, MediaReferencesOptions, MediaReferencesResult } from "./media-refs";
 import type {
   CreatedWebhook,
   CreateWebhookOptions,
@@ -523,6 +524,15 @@ export interface XenonInstance<Cfg extends XenonConfig = XenonConfig> {
    * and create (or replace, when `id` is bound) the document record. Deletes the object immediately on any failure.
    */
   completeUpload<S extends Slug<Cfg>>(options: CompleteUploadOptions<Cfg, S>): Promise<DocOf<Cfg, S>>;
+  /**
+   * Lists non-trashed collection documents and globals referencing an upload asset across
+   * `media` fields, `relation` fields targeting the upload collection, and `richText` nodes (#25).
+   */
+  mediaReferences<S extends Slug<Cfg>>(
+    collection: S,
+    id: string,
+    options?: MediaReferencesOptions,
+  ): Promise<MediaReferencesResult>;
 
   /* -------------------- Webhooks & audit log (#21) -------------------- */
 
@@ -561,6 +571,9 @@ export type {
   DeliverWebhooksResult,
   FindAuditLogsOptions,
   FindWebhookDeliveriesOptions,
+  MediaReference,
+  MediaReferencesOptions,
+  MediaReferencesResult,
   PruneAuditLogsOptions,
   PruneWebhookDeliveriesOptions,
   UpdateWebhookOptions,

@@ -69,6 +69,7 @@ export default defineConfig([
       http: "src/http/index.ts",
       html: "src/html/index.ts",
       next: "src/next/index.ts",
+      "next/image": "src/next/image.ts",
       astro: "src/astro/index.ts",
       "tanstack-start": "src/tanstack-start/index.ts",
       react: "src/react/index.ts",

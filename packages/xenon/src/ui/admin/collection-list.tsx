@@ -10,6 +10,7 @@ import {
 } from "@remixicon/react";
 import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { toast } from "sonner";
+import { formatObjectPosition } from "../../core/image";
 import { buttonVariants } from "../components/button";
 import { Checkbox } from "../components/checkbox";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "../components/empty";
@@ -26,6 +27,7 @@ import { StatusBadge, formatDate, timeAgo } from "./format";
 import { DocPeers } from "./presence";
 import { BulkBar, ColumnsMenu, columnFields, FilterChips, FilterMenu, type SavedView, useListPrefs, ViewsMenu } from "./list-tools";
 import { collectionIcon } from "./shell";
+import { MultiUploadQueue } from "../form/multi-upload";
 
 export type ListRow = AdminListRow;
 
@@ -90,6 +92,8 @@ export function CollectionListView({ collection, rows, totalDocs, page, totalPag
   const trashView = query.status === "trash";
   const [selected, setSelected] = useState<Set<string>>(() => new Set());
   const [bulkPending, setBulkPending] = useState<BulkAction | null>(null);
+  const [droppedFiles, setDroppedFiles] = useState<File[] | null>(null);
+  const [listDragging, setListDragging] = useState(false);
   // A long-text field (an excerpt, a summary) reads better as the title's second line than as a column.
   const allColumns = pickColumns(collection);
   const defaultSubtitle = allColumns.find((f) => f.type === "textarea") ?? collection.fields.find((f) => f.type === "textarea" && !f.admin.hidden && f.name !== collection.admin.useAsTitle) ?? null;
@@ -215,7 +219,31 @@ export function CollectionListView({ collection, rows, totalDocs, page, totalPag
   const toggle = (id: string, on: boolean) => setSelected((prev) => { const next = new Set(prev); if (on) next.add(id); else next.delete(id); return next; });
 
   return (
-    <div className="xe:flex xe:flex-col xe:gap-5">
+    <div
+      className={cn(
+        "xe:flex xe:flex-col xe:gap-5",
+        collection.upload && !trashView && listDragging && "xe:rounded-lg xe:ring-2 xe:ring-primary xe:ring-offset-4 xe:ring-offset-background",
+      )}
+      onDragOver={(e) => {
+        if (!collection.upload || trashView) return;
+        if (e.dataTransfer.types.includes("Files")) {
+          e.preventDefault();
+          setListDragging(true);
+        }
+      }}
+      onDragLeave={(e) => {
+        if (!collection.upload || trashView) return;
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setListDragging(false);
+      }}
+      onDrop={(e) => {
+        if (!collection.upload || trashView) return;
+        setListDragging(false);
+        if (e.dataTransfer.files.length && !(e.target instanceof Element && e.target.closest('[data-testid="multi-upload-dropzone"]'))) {
+          e.preventDefault();
+          setDroppedFiles(Array.from(e.dataTransfer.files));
+        }
+      }}
+    >
       <header className="xe:flex xe:flex-wrap xe:items-start xe:justify-between xe:gap-4">
         <div className="xe:flex xe:flex-col xe:gap-1">
           <h1 className="xe:text-[22px] xe:font-semibold xe:leading-tight xe:tracking-[-0.01em]">{collection.labels.plural}</h1>
@@ -275,6 +303,15 @@ export function CollectionListView({ collection, rows, totalDocs, page, totalPag
 
       {selected.size > 0 ? <BulkBar collection={collection} count={selected.size} trashView={trashView} pending={bulkPending} onRun={(a) => void runBulk(a)} onClear={() => setSelected(new Set())} /> : null}
 
+      {collection.upload && !trashView ? (
+        <MultiUploadQueue
+          collection={collection}
+          compact
+          incomingFiles={droppedFiles}
+          onIncomingConsumed={() => setDroppedFiles(null)}
+        />
+      ) : null}
+
       <div className={cn("xe:transition-opacity", pending && "xe:opacity-60")}>
         {rows.length === 0 ? (
           <div className="xe:rounded-lg xe:border xe:border-dashed xe:border-border">
@@ -318,7 +355,7 @@ export function CollectionListView({ collection, rows, totalDocs, page, totalPag
                   <div className="xe:grid xe:aspect-[4/3] xe:place-items-center xe:overflow-hidden xe:rounded-md xe:bg-muted xe:ring-1 xe:ring-border xe:transition-shadow xe:ring-inset xe:group-hover:ring-input">
                     {isImage(row) ? (
                       // biome-ignore lint/a11y/useAltText: decorative thumbnail, the title is right below
-                      <img src={row.url!} alt="" loading="lazy" className="xe:size-full xe:object-cover" />
+                      <img src={row.url!} alt="" loading="lazy" className="xe:size-full xe:object-cover" style={{ objectPosition: formatObjectPosition(row.focalX, row.focalY) }} />
                     ) : (
                       <RiFileLine className="xe:size-8 xe:text-muted-foreground" />
                     )}

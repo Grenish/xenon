@@ -5,7 +5,8 @@ import type { AdminActionInput, AdminActionResult } from "../../http/admin-actio
 import type { AdminRouteData } from "../../http/admin-loader";
 import { toPlainJson } from "../shared/plain";
 import { useAdminRouter } from "../shared/router";
-import type { ActionResult, AdminDoc, AdminServices, AdminVersionPage, BulkResult, PreviewInfo, SearchResult } from "../shared/services";
+import type { ActionResult, AdminDoc, AdminMediaReferencesResult, AdminServices, AdminVersionPage, BulkResult, PreviewInfo, SearchResult } from "../shared/services";
+import { generateBlurDataURL } from "../form/blur-placeholder";
 
 import { type AdminTheme, themeStore, useAdminTheme } from "./theme-store";
 
@@ -200,6 +201,7 @@ export function useServices(): AdminServices {
       restoreVersion: (input) => run<AdminDoc>({ type: "doc.restoreVersion", ...input }, { refresh: true }),
       schedule: (input) => run<AdminDoc>({ type: "doc.schedule", ...input }, { refresh: true }),
       remove: (input) => run<{ id: string }>({ type: "doc.remove", ...input }, { refresh: true }),
+      references: (input) => run<AdminMediaReferencesResult>({ type: "doc.references", ...input }),
       duplicate: (input) => run<AdminDoc>({ type: "doc.duplicate", ...input }, { refresh: true }),
       bulk: (input) => run<BulkResult>({ type: "doc.bulk", ...input }, { refresh: true }),
       get: (input) => run<AdminDoc>({ type: "doc.get", ...input }),
@@ -208,10 +210,19 @@ export function useServices(): AdminServices {
       getGlobal: (input) => run<AdminDoc | null>({ type: "global.get", ...input }),
       unpublishGlobal: (input) => run<AdminDoc>({ type: "global.unpublish", ...input }, { refresh: true }),
       previewUrl: (input) => run<PreviewInfo | null>({ type: "preview.url", ...input }),
-      async upload({ collection, id, file, data, expectedUpdatedAt }) {
+      async upload({ collection, id, file, data, expectedUpdatedAt, onProgress }) {
         const base = `${apiPath.replace(/\/+$/, "")}/${encodeURIComponent(collection)}`;
         const ifMatch = id && expectedUpdatedAt ? { "if-match": `"${expectedUpdatedAt}"` } : undefined;
         let savedId: string | undefined;
+
+        onProgress?.(10);
+        // Generate LQIP blur placeholder in the browser when uploading an image (no server deps).
+        let uploadData = data;
+        if (file.type.startsWith("image/") && uploadData.blurDataURL === undefined) {
+          const blurDataURL = await generateBlurDataURL(file);
+          if (blurDataURL) uploadData = { ...uploadData, blurDataURL };
+        }
+        onProgress?.(25);
 
         if (presignedUploads) {
           // 1. Mint a short-lived presigned URL + signed completion token.
@@ -243,6 +254,7 @@ export function useServices(): AdminServices {
             return toHttpError(presignRes.status, presignJson);
           }
 
+          onProgress?.(45);
           // 2. Upload bytes directly from the browser to S3/R2 (credentials omitted for cross-origin CORS).
           let putRes: Response;
           try {
@@ -271,6 +283,7 @@ export function useServices(): AdminServices {
             };
           }
 
+          onProgress?.(80);
           // 3. Complete the upload (server runs HEAD + Range GET security/dimension verification before saving).
           let completeRes: Response;
           try {
@@ -280,7 +293,7 @@ export function useServices(): AdminServices {
               body: JSON.stringify({
                 token: presignJson.token,
                 key: presignJson.key,
-                data,
+                data: uploadData,
                 ...(id ? { id } : {}),
               }),
               credentials: "same-origin",
@@ -298,7 +311,8 @@ export function useServices(): AdminServices {
           // Local storage / non-presigned adapters: multipart REST upload avoids the Server Action body limit.
           const body = new FormData();
           body.set("file", file);
-          body.set("data", JSON.stringify(data));
+          body.set("data", JSON.stringify(uploadData));
+          onProgress?.(50);
           let res: Response;
           try {
             res = await fetch(`${base}${id ? `/${encodeURIComponent(id)}` : ""}`, {
@@ -317,7 +331,9 @@ export function useServices(): AdminServices {
           savedId = json.id;
         }
 
+        onProgress?.(90);
         const doc = await run<AdminDoc>({ type: "doc.get", collection, id: savedId });
+        onProgress?.(100);
         if (doc.ok) router.refresh();
         return doc;
       },

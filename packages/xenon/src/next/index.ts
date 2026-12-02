@@ -10,3 +10,11 @@ export type { AdminActionInput, AdminActionResult } from "./admin/action";
 export { createPreviewHandler, isDraftPreview } from "./preview";
 export { isPreviewRequest, PREVIEW_COOKIE_NAME, verifyPreviewRequest } from "../server/preview";
 export type { PreviewTokenPayload } from "../server/preview";
+export { createNextImageLoader, getNextImageProps } from "./image";
+export type {
+  GetNextImagePropsOptions,
+  NextImageLoader,
+  NextImageLoaderOptions,
+  NextImageLoaderProps,
+  NextImageProps,
+} from "./image";

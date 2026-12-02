@@ -67,6 +67,30 @@ export interface DocSummary {
   url?: string | null;
   mimeType?: string | null;
   filename?: string | null;
+  width?: number | null;
+  height?: number | null;
+  alt?: string | null;
+  blurDataURL?: string | null;
+  focalX?: number | null;
+  focalY?: number | null;
+}
+
+/** One document or global referencing a media asset (#25). */
+export interface AdminMediaReference {
+  kind: "collection" | "global";
+  collection: string;
+  collectionLabel: string;
+  id: string;
+  title: string;
+  status: DocumentStatus;
+  fields: string[];
+}
+
+export interface AdminMediaReferencesResult {
+  collection: string;
+  id: string;
+  total: number;
+  references: AdminMediaReference[];
 }
 
 export interface SearchInput {
@@ -124,7 +148,16 @@ export interface AdminServices {
   bulk(input: { collection: string; ids: string[]; action: BulkAction }): Promise<ActionResult<BulkResult>>;
   search(input: SearchInput): Promise<ActionResult<SearchResult>>;
   /** Upload to an upload collection (create, or replace the file when `id` is given). */
-  upload(input: { collection: string; id?: string; file: File; data: Record<string, unknown>; expectedUpdatedAt?: string }): Promise<ActionResult<AdminDoc>>;
+  upload(input: {
+    collection: string;
+    id?: string;
+    file: File;
+    data: Record<string, unknown>;
+    expectedUpdatedAt?: string;
+    onProgress?: (percent: number) => void;
+  }): Promise<ActionResult<AdminDoc>>;
+  /** Look up collection documents and globals referencing an upload asset (#25). */
+  references?(input: { collection: string; id: string; limit?: number }): Promise<ActionResult<AdminMediaReferencesResult>>;
   /** Save a global (`draft: true` = save draft, otherwise publish). */
   saveGlobal(input: { slug: string; data: Record<string, unknown>; draft: boolean; expectedUpdatedAt?: string }): Promise<ActionResult<AdminDoc>>;
   /** Fresh working copy of a global (or `null` if never saved). */

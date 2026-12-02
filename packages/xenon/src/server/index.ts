@@ -38,4 +38,7 @@ export {
 } from "./preview";
 export type { CreatePreviewSessionArgs, PreviewSessionInfo, PreviewTokenPayload } from "./preview";
 export type { PresenceStore, PresenceBeat, PresencePeer, PresenceSnapshot, PresenceUser, PresenceLocation } from "../adapters/types";
+export { MAX_BLUR_DATA_URL_LENGTH, validateBlurDataURL, validateFocalCoord } from "./uploads";
+export { findMediaReferences } from "./media-refs";
+export type { MediaReference, MediaReferencesOptions, MediaReferencesResult } from "./media-refs";
 export { XenonError, isXenonError } from "../core/errors";

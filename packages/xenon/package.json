@@ -44,6 +44,10 @@
       "types": "./dist/next.d.ts",
       "import": "./dist/next.js"
     },
+    "./next/image": {
+      "types": "./dist/next/image.d.ts",
+      "import": "./dist/next/image.js"
+    },
     "./next-client": {
       "types": "./dist/next-client.d.ts",
       "import": "./dist/next-client.js"
