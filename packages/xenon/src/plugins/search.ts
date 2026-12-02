@@ -10,6 +10,7 @@ import type { AfterChangeHookArgs, DeleteHookArgs, MaybeArray } from "../core/ho
 import { definePlugin, type XenonPlugin } from "../core/plugins";
 import type { Where } from "../adapters/types";
 import type { AnyCollection, Field, XenonConfigInput } from "../core/types";
+import { localesOf, type LocalizationConfig, projectLocales } from "../core/localization";
 import { searchTextFor } from "../server/search";
 import type { XenonInstance } from "../server/types";
 
@@ -60,12 +61,22 @@ function excerptOf(text: string, title: string): string {
   return `${cut.slice(0, Math.max(cut.lastIndexOf(" "), EXCERPT_LENGTH - 40)).trimEnd()}…`;
 }
 
-/** The index row for one published document. */
-export function searchEntryFor(collection: AnyCollection, doc: AnyDoc, options: SearchCollectionOptions = {}): AnyDoc {
+/**
+ * The index row for one published document. With localization (#26), `doc` may hold locale maps
+ * (hooks see them): the text indexes every language, while the title, excerpt and URL use the
+ * default language.
+ */
+export function searchEntryFor(collection: AnyCollection, raw: AnyDoc, options: SearchCollectionOptions = {}, localization?: LocalizationConfig): AnyDoc {
   const fields = options.fields
     ? Object.fromEntries(Object.entries(collection.fields).filter(([key]) => options.fields!.includes(key)))
     : collection.fields;
-  const content = searchTextFor({ fields, upload: collection.upload }, doc);
+  const loc = localesOf(localization);
+  const textOf = (view: AnyDoc) => searchTextFor({ fields, upload: collection.upload }, view);
+  // One text per language (without fallback, so each is only that language's own words).
+  const content = loc
+    ? [...new Set(loc.locales.map((l) => textOf(projectLocales(collection.fields, raw, loc, { locale: l.code, fallbackLocale: false }))).filter(Boolean))].join(" ")
+    : textOf(raw);
+  const doc = projectLocales(collection.fields, raw, loc, {});
   const titleKey = collection.admin?.useAsTitle;
   const title = str(options.title?.(doc)) ?? (titleKey ? str(doc[titleKey]) : undefined) ?? str(doc.slug) ?? String(doc.id);
   let url: string | null = null;
@@ -96,7 +107,7 @@ async function findEntry(xenon: XenonInstance, slug: string, collection: string,
 }
 
 async function upsertEntry(xenon: XenonInstance, slug: string, collection: AnyCollection, doc: AnyDoc, options: SearchCollectionOptions) {
-  const data = searchEntryFor(collection, doc, options);
+  const data = searchEntryFor(collection, doc, options, xenon.config.localization);
   const existing = await findEntry(xenon, slug, collection.slug, String(doc.id));
   if (existing) await xenon.update({ collection: slug, id: String(existing.id), data, overrideAccess: true } as never);
   else await xenon.create({ collection: slug, data, overrideAccess: true } as never);
@@ -257,9 +268,10 @@ export async function reindexSearch(
     const collection = xenon.config.collections.find((c: AnyCollection) => c.slug === name);
     if (!collection) throw new Error(`[xenon] reindexSearch(): unknown collection "${name}".`);
     for (let page = 1; ; page++) {
-      const res = (await xenon.find({ collection: name, limit: batch, page, overrideAccess: true } as never)) as { docs: AnyDoc[]; hasNextPage: boolean };
+      const localized = xenon.config.localization ? { locale: "all" } : {};
+      const res = (await xenon.find({ collection: name, limit: batch, page, overrideAccess: true, ...localized } as never)) as { docs: AnyDoc[]; hasNextPage: boolean };
       for (const doc of res.docs) {
-        await xenon.create({ collection: slug, data: searchEntryFor(collection as AnyCollection, doc, own), overrideAccess: true } as never);
+        await xenon.create({ collection: slug, data: searchEntryFor(collection as AnyCollection, doc, own, xenon.config.localization), overrideAccess: true } as never);
         count++;
       }
       if (!res.hasNextPage) break;

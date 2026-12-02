@@ -1,5 +1,18 @@
 /** English admin dictionary. Override individual messages in admin.translations. */
 export const englishAdminMessages = {
+  "aiActions.actionsFor": "AI actions for {value}",
+  "aiActions.altTextGenerated": "Alt text generated",
+  "aiActions.back": "Back",
+  "aiActions.generateAltText": "Generate alt text",
+  "aiActions.summarize": "Summarize",
+  "aiActions.summaryGenerated": "Summary generated",
+  "aiActions.targetLanguage": "Target language",
+  "aiActions.targetLanguagePlaceholder": "e.g. Spanish, French, de",
+  "aiActions.translate": "Translate",
+  "aiActions.translateEllipsis": "Translate…",
+  "aiActions.translateTo": "Translate to",
+  "aiActions.translatedTo": "Translated to {value}",
+  "aiActions.undo": "Undo",
   "apiKeys.access": "Access",
   "apiKeys.andStopsWorkingImmediately": " and stops working immediately",
   "apiKeys.apiKey": "API key",

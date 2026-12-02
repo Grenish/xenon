@@ -53,12 +53,21 @@ export interface ClientRequestOptions {
   credentials?: RequestCredentials;
   /** Extra `RequestInit` properties passed through to `fetch` (e.g. Next.js `next: { revalidate }`). */
   fetchOptions?: Omit<RequestInit, "method" | "headers" | "body" | "signal" | "credentials">;
+  /**
+   * Content language (#26, with `localization` configured): reads return that language, writes go to
+   * it. `"all"` reads and writes whole locale maps. Default: the default locale.
+   */
+  locale?: string;
+  /** Reads: a locale whose fallback chain to use, or `false` for no fallback (missing translations read as null). */
+  fallbackLocale?: string | false;
 }
 
 export interface ClientReadQueryParams {
   draft?: boolean;
   select?: RuntimeSelect;
   populate?: RuntimePopulate;
+  locale?: string;
+  fallbackLocale?: string | false;
 }
 
 /**
@@ -69,6 +78,13 @@ export function appendReadParams(params: URLSearchParams, options: ClientReadQue
   if (options.draft === true) params.set("draft", "true");
   if (options.select !== undefined) params.set("select", JSON.stringify(options.select));
   if (options.populate !== undefined) params.set("populate", JSON.stringify(options.populate));
+  appendLocaleParams(params, options);
+}
+
+/** `locale` / `fallbackLocale` (#26). Added to every request that carries them. */
+export function appendLocaleParams(params: URLSearchParams, options: { locale?: string; fallbackLocale?: string | false }): void {
+  if (options.locale !== undefined) params.set("locale", options.locale);
+  if (options.fallbackLocale !== undefined) params.set("fallbackLocale", String(options.fallbackLocale));
 }
 
 export type ClientUploadFile =
@@ -457,7 +473,10 @@ export function createXenonClient<Cfg extends XenonConfig = XenonConfig>(
       req?: ClientRequestOptions;
     } = {},
   ): Promise<T> {
-    const qs = opts.params?.toString();
+    const params = new URLSearchParams(opts.params);
+    // Writes (and anything else) carry the content language too; reads already added it.
+    if (opts.req) appendLocaleParams(params, opts.req);
+    const qs = params.toString();
     const url = `${baseURL}${path}${qs ? `?${qs}` : ""}`;
     const headers = await buildHeaders(opts.req?.headers, opts.json !== undefined);
     if (opts.expectedUpdatedAt) headers.set("if-match", `"${opts.expectedUpdatedAt}"`);

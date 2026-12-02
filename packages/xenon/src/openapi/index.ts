@@ -3,6 +3,7 @@
  * Built directly on the shared JSON Schema 2020-12 builders in `src/core/json-schema.ts`
  * so OpenAPI and MCP schemas always stay in sync.
  */
+import { localesOf, type LocalizationConfig } from "../core/localization";
 import { versionsMax } from "../core/collection";
 import type { AnyGlobal } from "../core/global";
 import {
@@ -141,8 +142,37 @@ function errorResponses(codes: readonly ("400" | "401" | "403" | "404" | "409" |
  * Shared OpenAPI query parameters for single-document and global reads (`draft`, `select`, `populate`).
  * Kept as a single builder so localization (#26) can append `locale` and `fallbackLocale` in one place.
  */
-export function buildReadQueryParams(options: { drafts?: boolean } = {}): OpenApiParameter[] {
+/**
+ * `locale` / `fallbackLocale` (#26) when the config has `localization`. Reads take both; writes take
+ * `locale` only (the language a flat value is written to; `all` writes whole locale maps).
+ */
+export function buildLocaleParams(localization: LocalizationConfig | undefined, options: { write?: boolean } = {}): OpenApiParameter[] {
+  const loc = localesOf(localization);
+  if (!loc) return [];
+  const codes = loc.locales.map((l) => l.code);
+  const locale: OpenApiParameter = {
+    name: "locale",
+    in: "query",
+    description: options.write
+      ? `Language the submitted values are written to (default "${loc.defaultLocale}"). "all" writes locale maps ({ "${codes[0]}": … }) for localized fields.`
+      : `Language to read (default "${loc.defaultLocale}"). "all" returns locale maps for localized fields.`,
+    schema: { type: "string", enum: [...codes, "all"] },
+  };
+  if (options.write) return [locale];
   return [
+    locale,
+    {
+      name: "fallbackLocale",
+      in: "query",
+      description: `Missing translations fall back along the locale's chain, then to "${loc.defaultLocale}". A code uses that locale's chain instead; "false" disables fallback.`,
+      schema: { type: "string", enum: [...codes, "false"] },
+    },
+  ];
+}
+
+export function buildReadQueryParams(options: { drafts?: boolean; localization?: LocalizationConfig } = {}): OpenApiParameter[] {
+  return [
+    ...buildLocaleParams(options.localization),
     {
       name: "draft",
       in: "query",
@@ -170,7 +200,7 @@ export function buildReadQueryParams(options: { drafts?: boolean } = {}): OpenAp
  * Shared OpenAPI query parameters for collection list reads (`where`, `search`, `sort`, `limit`, `page`,
  * optional `trash`, plus `buildReadQueryParams`).
  */
-export function buildListQueryParams(collection: AnyCollection): OpenApiParameter[] {
+export function buildListQueryParams(collection: AnyCollection, localization?: LocalizationConfig): OpenApiParameter[] {
   const systemKeys = ["id", "slug", "status", "createdAt", "updatedAt"];
   const uploadKeys = isUpload(collection) ? [...UPLOAD_KEYS] : [];
   const queryable = [...systemKeys, ...uploadKeys, ...collectQueryableFields(collection.fields)];
@@ -207,7 +237,7 @@ export function buildListQueryParams(collection: AnyCollection): OpenApiParamete
       description: "1-based page number (default 1).",
       schema: { type: "integer", minimum: 1, default: 1 },
     },
-    ...buildReadQueryParams({ drafts: draftsEnabled(collection) }),
+    ...buildReadQueryParams({ drafts: draftsEnabled(collection), localization }),
   ];
 
   if (collection.trash === true) {
@@ -573,7 +603,7 @@ export function generateOpenApiSpec(config: XenonConfig, options: GenerateOpenAp
         operationId: `find${pascal}`,
         summary: `List ${label}`,
         tags: [slug],
-        parameters: buildListQueryParams(collection),
+        parameters: buildListQueryParams(collection, config.localization),
         security: readSecurity,
         responses: {
           "200": {
@@ -587,7 +617,7 @@ export function generateOpenApiSpec(config: XenonConfig, options: GenerateOpenAp
         operationId: `create${pascal}`,
         summary: `Create a document in ${label}`,
         tags: [slug],
-        parameters: hasDrafts ? [DRAFT_WRITE_PARAM] : undefined,
+        parameters: hasDrafts || config.localization ? [...(hasDrafts ? [DRAFT_WRITE_PARAM] : []), ...buildLocaleParams(config.localization, { write: true })] : undefined,
         requestBody: { required: true, content: createContent },
         security: AUTH_SECURITY,
         responses: {
@@ -615,7 +645,7 @@ export function generateOpenApiSpec(config: XenonConfig, options: GenerateOpenAp
         operationId: `get${pascal}ById`,
         summary: `Get a document from ${label} by ID`,
         tags: [slug],
-        parameters: [ID_PARAM, ...buildReadQueryParams({ drafts: hasDrafts })],
+        parameters: [ID_PARAM, ...buildReadQueryParams({ drafts: hasDrafts, localization: config.localization })],
         security: readSecurity,
         responses: {
           "200": {
@@ -629,7 +659,7 @@ export function generateOpenApiSpec(config: XenonConfig, options: GenerateOpenAp
         operationId: `update${pascal}`,
         summary: `Update a document in ${label}`,
         tags: [slug],
-        parameters: [ID_PARAM, ...(hasDrafts ? [DRAFT_WRITE_PARAM] : []), IF_MATCH_HEADER],
+        parameters: [ID_PARAM, ...(hasDrafts ? [DRAFT_WRITE_PARAM] : []), ...buildLocaleParams(config.localization, { write: true }), IF_MATCH_HEADER],
         requestBody: { required: true, content: updateContent },
         security: AUTH_SECURITY,
         responses: {
@@ -896,7 +926,7 @@ export function generateOpenApiSpec(config: XenonConfig, options: GenerateOpenAp
         operationId: `getGlobal${pascal}`,
         summary: `Get global "${label}"`,
         tags: ["globals"],
-        parameters: buildReadQueryParams({ drafts: hasDrafts }),
+        parameters: buildReadQueryParams({ drafts: hasDrafts, localization: config.localization }),
         security: readSecurity,
         responses: {
           "200": {
@@ -910,7 +940,7 @@ export function generateOpenApiSpec(config: XenonConfig, options: GenerateOpenAp
         operationId: `updateGlobal${pascal}`,
         summary: `Update global "${label}"`,
         tags: ["globals"],
-        parameters: [...(hasDrafts ? [DRAFT_WRITE_PARAM] : []), IF_MATCH_HEADER],
+        parameters: [...(hasDrafts ? [DRAFT_WRITE_PARAM] : []), ...buildLocaleParams(config.localization, { write: true }), IF_MATCH_HEADER],
         requestBody: { required: true, content: jsonContent(schemaRef(`Global${pascal}UpdateInput`)) },
         security: AUTH_SECURITY,
         responses: {

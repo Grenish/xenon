@@ -85,7 +85,7 @@ export function FormRenderer({ fields, data, onChange, errors = {}, disabled, pa
     return <Field key={field.name} data-invalid={!!error} data-disabled={disabled || field.admin.readOnly}>
       <div className="xe:flex xe:items-center xe:justify-between xe:gap-2">
         <FieldLabel id={`${id}-label`} htmlFor={id}>{field.label}{required}</FieldLabel>
-        <FieldAiActions field={field} path={key} value={data[field.name]} disabled={disabled} onApply={(next) => onChange(field.name, next)} />
+        <FieldAiActions field={field} path={name} value={siblings[field.name]} disabled={disabled} onApply={(next) => onChange(field.name, withTranslation(field, data[field.name], next, code))} />
       </div>
       {control}
       {description ? <FieldDescription id={`${id}-description`}>{description}</FieldDescription> : null}

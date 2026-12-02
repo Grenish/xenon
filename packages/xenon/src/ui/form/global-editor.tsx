@@ -32,7 +32,7 @@ import type { ActionResult, AdminDoc } from "../shared/services";
 import { FormDocumentProvider } from "./ai-actions";
 import { useAdminLanguage } from "../admin/language";
 import { ContentLocaleSelect } from "./locale-switcher";
-import { editorValues } from "./locale-values";
+import { aiSourceValues, editorValues } from "./locale-values";
 import { FormRenderer } from "./form-renderer";
 import { initialData, normalizeFormData, validateFields } from "./model";
 import { PreviewSplitPane } from "./preview-pane";
@@ -280,8 +280,9 @@ export function GlobalEditor({ global, doc }: { global: ClientGlobal; doc: Admin
   const visibleSidebar = sidebarFields.some((field) => !field.admin.hidden);
   const canUnpublish = isDraftsEnabled && current?.status === "published";
   const showMoreMenu = isDraftsEnabled;
-  const { locale } = useAdminLanguage();
+  const { locale, localization } = useAdminLanguage();
   const localized = useMemo(() => editorValues(global.fields, data, locale), [global.fields, data, locale]);
+  const aiDocument = useMemo(() => aiSourceValues(global.fields, data, locale, localization?.defaultLocale), [global.fields, data, locale, localization?.defaultLocale]);
   const liveDoc = useMemo(
     () => ({
       id: current?.id ?? "",
@@ -377,9 +378,9 @@ export function GlobalEditor({ global, doc }: { global: ClientGlobal; doc: Admin
       collection: global.slug,
       documentId: current?.id,
       isUpload: false,
-      document: localized,
+      document: aiDocument,
     }),
-    [global.slug, current?.id, localized],
+    [global.slug, current?.id, aiDocument],
   );
 
   return (

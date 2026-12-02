@@ -60,3 +60,19 @@ export function translationStatus(fields: ClientField[], data: Data, code: strin
   visit(fields, data);
   return [complete, total];
 }
+
+/**
+ * The document as AI field actions see it (#26 × #28): the language being edited, with untranslated
+ * top-level fields filled from the default language, so "Translate" on an empty translation has
+ * something to translate.
+ */
+export function aiSourceValues(fields: ClientField[], data: Data, locale: string | undefined, defaultLocale: string | undefined): Data {
+  const current = editorValues(fields, data, locale);
+  if (!locale || !defaultLocale || locale === defaultLocale) return current;
+  const fallback = editorValues(fields, data, defaultLocale);
+  const out = { ...current };
+  for (const f of fields) {
+    if (f.localized && (out[f.name] === null || out[f.name] === undefined || out[f.name] === "")) out[f.name] = fallback[f.name];
+  }
+  return out;
+}

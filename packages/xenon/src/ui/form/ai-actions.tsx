@@ -14,6 +14,7 @@ import { Button } from "../components/button";
 import { Input } from "../components/input";
 import { Popover, PopoverContent, PopoverTrigger } from "../components/popover";
 import { Spinner } from "../components/spinner";
+import { useAdminLanguage } from "../admin/language";
 import { useOptionalAdmin } from "../shared/admin-context";
 import type { ClientField } from "../shared/client-config";
 
@@ -58,6 +59,7 @@ export function FieldAiActions({ field, path, value, disabled, onApply }: FieldA
   const [open, setOpen] = useState(false);
   const [busyTask, setBusyTask] = useState<AiTask | null>(null);
   const [translateStep, setTranslateStep] = useState(false);
+  const { t, localization, locale: contentLocale } = useAdminLanguage();
   const [targetLanguage, setTargetLanguage] = useState("");
 
   if (!admin?.ai || !admin.services.aiGenerate || !docCtx || disabled || field.admin.readOnly) {
@@ -77,6 +79,16 @@ export function FieldAiActions({ field, path, value, disabled, onApply }: FieldA
   const hasSavedImage = docCtx.isUpload && Boolean(docCtx.documentId) && mimeType.startsWith("image/");
   const availableTasks = resolved.tasks.filter((task) => task !== "alt-text" || hasSavedImage);
   if (!availableTasks.length) return null;
+
+  // Configured content languages (#26) come first, the one being edited at the front; without
+  // localization, a few common languages.
+  const languageLabel = (code: string) => localization?.locales.find((l) => l.code === code)?.label ?? code;
+  const suggestions = localization
+    ? [...localization.locales]
+        .sort((a, b) => Number(b.code === contentLocale) - Number(a.code === contentLocale))
+        .filter((l) => l.code !== localization.defaultLocale || contentLocale === localization.defaultLocale)
+        .map((l) => ({ value: l.code, label: l.label }))
+    : LANGUAGE_SUGGESTIONS.map((lang) => ({ value: lang, label: lang }));
 
   async function invoke(task: AiTask, locale?: string) {
     if (!docCtx || busyTask) return;
@@ -102,13 +114,13 @@ export function FieldAiActions({ field, path, value, disabled, onApply }: FieldA
       setTranslateStep(false);
       const label =
         task === "summarize"
-          ? "Summary generated"
+          ? t("aiActions.summaryGenerated")
           : task === "translate"
-            ? `Translated to ${locale}`
-            : "Alt text generated";
+            ? t("aiActions.translatedTo", { value: languageLabel(locale ?? "") })
+            : t("aiActions.altTextGenerated");
       toast.success(label, {
         action: {
-          label: "Undo",
+          label: t("aiActions.undo"),
           onClick: () => onApply(previous),
         },
       });
@@ -133,7 +145,7 @@ export function FieldAiActions({ field, path, value, disabled, onApply }: FieldA
             size="xs"
             data-testid={`ai-trigger-${path}`}
             disabled={busyTask !== null}
-            aria-label={`AI actions for ${field.label}`}
+            aria-label={t("aiActions.actionsFor", { value: field.label })}
             className="xe:h-6 xe:gap-1 xe:px-1.5 xe:text-xs xe:text-muted-foreground hover:xe:text-foreground"
           />
         }
@@ -145,18 +157,18 @@ export function FieldAiActions({ field, path, value, disabled, onApply }: FieldA
         {translateStep ? (
           <div className="xe:flex xe:flex-col xe:gap-2">
             <div className="xe:flex xe:items-center xe:justify-between">
-              <span className="xe:text-xs xe:font-medium">Translate to</span>
+              <span className="xe:text-xs xe:font-medium">{t("aiActions.translateTo")}</span>
               <button
                 type="button"
                 className="xe:text-xs xe:text-muted-foreground hover:xe:text-foreground"
                 onClick={() => setTranslateStep(false)}
               >
-                Back
+                {t("aiActions.back")}
               </button>
             </div>
             <Input
-              aria-label="Target language"
-              placeholder="e.g. Spanish, French, de"
+              aria-label={t("aiActions.targetLanguage")}
+              placeholder={t("aiActions.targetLanguagePlaceholder")}
               value={targetLanguage}
               disabled={busyTask !== null}
               onChange={(e) => setTargetLanguage(e.target.value)}
@@ -168,15 +180,15 @@ export function FieldAiActions({ field, path, value, disabled, onApply }: FieldA
               }}
             />
             <div className="xe:flex xe:flex-wrap xe:gap-1">
-              {LANGUAGE_SUGGESTIONS.map((lang) => (
+              {suggestions.map((lang) => (
                 <button
-                  key={lang}
+                  key={lang.value}
                   type="button"
                   disabled={busyTask !== null}
-                  onClick={() => void invoke("translate", lang)}
+                  onClick={() => void invoke("translate", lang.value)}
                   className="xe:rounded xe:border xe:border-border xe:bg-muted/50 xe:px-1.5 xe:py-0.5 xe:text-[11px] xe:text-muted-foreground hover:xe:bg-accent hover:xe:text-foreground"
                 >
-                  {lang}
+                  {lang.label}
                 </button>
               ))}
             </div>
@@ -187,11 +199,11 @@ export function FieldAiActions({ field, path, value, disabled, onApply }: FieldA
               onClick={() => void invoke("translate", targetLanguage.trim())}
             >
               {busyTask === "translate" ? <Spinner /> : <RiTranslate2 data-icon="inline-start" />}
-              Translate
+              {t("aiActions.translate")}
             </Button>
           </div>
         ) : (
-          <div className="xe:flex xe:flex-col xe:gap-0.5" role="menu" aria-label={`AI actions for ${field.label}`}>
+          <div className="xe:flex xe:flex-col xe:gap-0.5" role="menu" aria-label={t("aiActions.actionsFor", { value: field.label })}>
             {availableTasks.includes("summarize") ? (
               <button
                 type="button"
@@ -202,7 +214,7 @@ export function FieldAiActions({ field, path, value, disabled, onApply }: FieldA
                 className="xe:flex xe:w-full xe:items-center xe:gap-2 xe:rounded-md xe:px-2 xe:py-1.5 xe:text-left xe:text-xs hover:xe:bg-accent"
               >
                 {busyTask === "summarize" ? <Spinner /> : <RiFileTextLine className="xe:size-3.5 xe:text-muted-foreground" aria-hidden />}
-                <span>Summarize</span>
+                <span>{t("aiActions.summarize")}</span>
               </button>
             ) : null}
             {availableTasks.includes("translate") ? (
@@ -215,7 +227,7 @@ export function FieldAiActions({ field, path, value, disabled, onApply }: FieldA
                 className="xe:flex xe:w-full xe:items-center xe:gap-2 xe:rounded-md xe:px-2 xe:py-1.5 xe:text-left xe:text-xs hover:xe:bg-accent"
               >
                 <RiTranslate2 className="xe:size-3.5 xe:text-muted-foreground" aria-hidden />
-                <span>Translate…</span>
+                <span>{t("aiActions.translateEllipsis")}</span>
               </button>
             ) : null}
             {availableTasks.includes("alt-text") ? (
@@ -228,7 +240,7 @@ export function FieldAiActions({ field, path, value, disabled, onApply }: FieldA
                 className="xe:flex xe:w-full xe:items-center xe:gap-2 xe:rounded-md xe:px-2 xe:py-1.5 xe:text-left xe:text-xs hover:xe:bg-accent"
               >
                 {busyTask === "alt-text" ? <Spinner /> : <RiImageAiLine className="xe:size-3.5 xe:text-muted-foreground" aria-hidden />}
-                <span>Generate alt text</span>
+                <span>{t("aiActions.generateAltText")}</span>
               </button>
             ) : null}
           </div>

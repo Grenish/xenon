@@ -2,7 +2,7 @@
 
 import { useTranslation } from "../admin/language";
 import { ContentLocaleSelect, FallbackHint } from "./locale-switcher";
-import { editorValues, translationValue, withTranslation } from "./locale-values";
+import { aiSourceValues, editorValues, translationValue, withTranslation } from "./locale-values";
 import { useAdminLanguage } from "../admin/language";
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
@@ -406,13 +406,14 @@ export function DocumentEditor({ collection, doc }: { collection: ClientCollecti
 
   const hasPublishing = isDraftsEnabled || collection.slugFrom || current?.slug;
   const visibleProperties = propertyFields.some((field) => !field.admin.hidden);
-  // AI actions see the document in the language being edited (#26), not raw locale maps.
+  // AI actions see the document in the language being edited (#26), with untranslated fields
+  // taken from the default language (so "Translate" has a source), not raw locale maps.
   const aiDocument = useMemo(
     () => ({
       ...(current?.data ?? {}),
-      ...localized,
+      ...aiSourceValues(collection.fields, data, locale, localization?.defaultLocale),
     }),
-    [current?.data, localized],
+    [current?.data, collection.fields, data, locale, localization?.defaultLocale],
   );
   const formDocContext = useMemo(
     () => ({
