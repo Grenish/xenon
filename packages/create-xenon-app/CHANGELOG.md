@@ -1,5 +1,12 @@
 # create-xenon-app
 
+## 0.9.0
+
+### Minor Changes
+
+- 7fc7a46: Add cross-framework starter templates (#28): `astro`, `tanstack-start`, `react-router`, `sveltekit`, and `hono` alongside `next`.
+- 857ebd0: Create related documents from the admin relation picker and opt out per field with `admin.allowCreate`. Both starter commands now scaffold editable Categories and Tags collections for posts.
+
 ## 0.8.0
 
 No changes in this release.
